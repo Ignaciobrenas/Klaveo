@@ -1,0 +1,51 @@
+{
+  "name": "klaveo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gestor de contraseñas zero-knowledge y auto-alojable para equipos y empresas",
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "test:coverage": "turbo run test:coverage",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,json,css,md,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,json,css,md,yml,yaml}\"",
+    "clean": "turbo run clean",
+    "db:migrate": "pnpm --filter @klaveo/api db:migrate",
+    "ext:zip:chrome": "pnpm --filter @klaveo/extension zip:chrome",
+    "ext:zip:firefox": "pnpm --filter @klaveo/extension zip:firefox",
+    "test:e2e": "playwright test",
+    "prepare": "husky || true"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.8.0",
+    "@commitlint/config-conventional": "^19.8.0",
+    "@eslint/js": "^9.24.0",
+    "@playwright/test": "^1.51.0",
+    "@types/node": "^22.14.0",
+    "eslint": "^9.24.0",
+    "lint-staged": "^15.5.0",
+    "prettier": "^3.5.3",
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.29.0",
+    "vitest": "^3.1.1"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs,cjs}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,css,md,yml,yaml}": [
+      "prettier --write"
+    ]
+  }
+}

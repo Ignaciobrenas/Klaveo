@@ -1,0 +1,31 @@
+# Dependencias y artefactos de compilacion
+node_modules/
+dist/
+.output/
+.wxt/
+.turbo/
+storybook-static/
+coverage/
+*.tsbuildinfo
+
+# Variables de entorno y secretos locales
+.env
+.env.local
+.env.*.local
+secrets/
+!secrets/.gitkeep
+
+# Pruebas y reportes temporales
+playwright-report/
+test-results/
+blob-report/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log
+npm-debug.log*
+pnpm-debug.log*

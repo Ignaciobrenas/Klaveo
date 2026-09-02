@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Informar de una vulnerabilidad de seguridad
+    url: https://github.com/klaveo/klaveo/security/policy
+    about: Consulta SECURITY.md para divulgación privada y responsable.

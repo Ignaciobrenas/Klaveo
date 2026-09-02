@@ -1,0 +1,12 @@
+{
+  "name": "@klaveo/config",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Configuraciones compartidas de TypeScript y Tailwind para Klaveo",
+  "files": [
+    "tsconfig.base.json",
+    "tsconfig.react.json",
+    "tsconfig.node.json",
+    "tailwind.preset.cjs"
+  ]
+}

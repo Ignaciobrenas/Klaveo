@@ -1,0 +1,25 @@
+name: Propuesta de mejora
+description: Sugiere una funcionalidad nueva o mejora en Klaveo
+title: "[Mejora]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema o necesidad
+      description: Describe el caso de uso en tu equipo u organización.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+    validations:
+      required: true
+  - type: checkboxes
+    id: zero_knowledge
+    attributes:
+      label: Comprobación zero-knowledge
+      options:
+        - label: Esta propuesta mantiene el principio de que el servidor nunca accede a secretos en claro.
+          required: true

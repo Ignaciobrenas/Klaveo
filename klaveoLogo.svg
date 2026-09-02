@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 252 270" width="252" height="270" fill="none">
+  <defs>
+    <linearGradient id="k-bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE633" />
+      <stop offset="100%" stop-color="#FFD400" />
+    </linearGradient>
+    <linearGradient id="k-mid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD90F" />
+      <stop offset="100%" stop-color="#F2C200" />
+    </linearGradient>
+    <linearGradient id="k-shade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E8BA00" />
+      <stop offset="100%" stop-color="#D4A300" />
+    </linearGradient>
+    <linearGradient id="k-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#333333" />
+      <stop offset="100%" stop-color="#222222" />
+    </linearGradient>
+  </defs>
+
+  
+  <polygon points="40,62 94,20 67,78" fill="url(#k-shade)" />
+  <polygon points="40,62 67,78 67,162.5 40,210" fill="url(#k-mid)" />
+  <polygon points="94,20 94,115 67,162.5 67,78" fill="url(#k-dark)" />
+  <polygon points="40,210 70,190 94,250" fill="url(#k-shade)" />
+  <polygon points="70,190 94,174 94,250" fill="url(#k-dark)" />
+
+  
+  <polygon points="40,210 148,20 148,76 112,162" fill="url(#k-bright)" />
+  <polygon points="148,20 212,20 148,76" fill="url(#k-mid)" />
+  <polygon points="212,20 142,136 148,76" fill="url(#k-shade)" />
+  <polygon points="148,76 142,136 112,162" fill="url(#k-mid)" />
+
+  
+  <polygon points="94,174 112,162 170,204 154,250" fill="url(#k-dark)" />
+  <polygon points="112,162 142,136 212,250 170,204" fill="url(#k-mid)" />
+  <polygon points="170,204 212,250 154,250" fill="url(#k-shade)" />
+</svg>
