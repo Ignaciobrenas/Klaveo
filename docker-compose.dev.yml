@@ -1,0 +1,30 @@
+# Entorno de desarrollo local: PostgreSQL 16 y Mailpit para pruebas de correo
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: klaveo-dev-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: klaveo
+      POSTGRES_USER: klaveo
+      POSTGRES_PASSWORD: klaveo_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - klaveo_dev_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U klaveo -d klaveo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: klaveo-dev-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  klaveo_dev_pgdata:
