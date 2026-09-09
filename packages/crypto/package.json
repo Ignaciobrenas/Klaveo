@@ -1,0 +1,38 @@
+{
+  "name": "@klaveo/crypto",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Primitivas criptograficas zero-knowledge de Klaveo (Argon2id, HKDF, AES-256-GCM, RSA-OAEP, TOTP)",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean --sourcemap",
+    "dev": "tsup src/index.ts --format esm --dts --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@zxcvbn-ts/core": "^3.0.4",
+    "@zxcvbn-ts/language-common": "^3.0.4",
+    "hash-wasm": "^4.12.0"
+  },
+  "devDependencies": {
+    "@klaveo/config": "workspace:*",
+    "@vitest/coverage-v8": "^3.1.1",
+    "fast-check": "^3.23.2",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}
