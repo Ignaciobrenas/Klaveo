@@ -1,0 +1,96 @@
+/* Tokens de diseno de Klaveo: paleta verde bosque (tema oscuro por defecto y claro) */
+
+:root {
+  --bg: #0F1D17;
+  --surface: #15271F;
+  --raised: #1B3228;
+  --border: #264236;
+  --text: #E4EEE8;
+  --text-muted: #93AB9D;
+  --primary: #2E8B62;
+  --primary-hover: #37A173;
+  --accent: #7CCBA2;
+  --danger: #E0675F;
+  --warning: #D4A24A;
+  --info: #5AA3C7;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #F4F7F5;
+  --surface: #FFFFFF;
+  --raised: #EDF3EF;
+  --border: #D9E4DD;
+  --text: #12241B;
+  --text-muted: #55695C;
+  --primary: #1E7A53;
+  --primary-hover: #176143;
+  --accent: #1E7A53;
+  --danger: #B3382F;
+  --warning: #8A5F10;
+  --info: #2A6E94;
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Clases tipograficas semanticas */
+.text-body {
+  font-size: 14px;
+  line-height: 1.5;
+  max-width: 72ch;
+}
+
+.text-caption {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.text-title {
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+}
+
+.text-secret {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Anillo de foco accesible consistente en todos los controles */
+*:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Respeto estricto a reduccion de movimiento */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
