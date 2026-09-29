@@ -1,0 +1,39 @@
+{
+  "name": "@klaveo/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Servidor API zero-knowledge de Klaveo con Fastify, Zod, PostgreSQL y pg-boss",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsup src/server.ts src/db/migrate.ts --format esm --clean --sourcemap --target node22",
+    "start": "node dist/server.js",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/cors": "^10.0.2",
+    "@fastify/helmet": "^13.0.1",
+    "@klaveo/crypto": "workspace:*",
+    "@klaveo/shared": "workspace:*",
+    "fastify": "^5.2.2",
+    "hash-wasm": "^4.12.0",
+    "pg": "^8.14.1",
+    "pg-boss": "^10.3.2",
+    "pino": "^9.6.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@klaveo/config": "workspace:*",
+    "@types/node": "^22.14.0",
+    "@types/pg": "^8.11.11",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}
