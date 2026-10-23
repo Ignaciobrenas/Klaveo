@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Klaveo — Bóveda zero-knowledge</title>
+    <script>
+      // Aplicacion inmediata del tema almacenado para evitar parpadeo inicial
+      try {
+        var stored = localStorage.getItem("klaveo-theme");
+        var resolved =
+          stored === "light" || stored === "dark"
+            ? stored
+            : window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
+        document.documentElement.setAttribute("data-theme", resolved);
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.content = stored ? resolved : "light dark";
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-bg text-text antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

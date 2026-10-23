@@ -1,0 +1,40 @@
+{
+  "name": "@klaveo/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cliente web zero-knowledge de Klaveo con React, Vite, TanStack Query y Tailwind",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.2.5",
+    "@fontsource/ibm-plex-sans": "^5.2.5",
+    "@klaveo/crypto": "workspace:*",
+    "@klaveo/sdk": "workspace:*",
+    "@klaveo/shared": "workspace:*",
+    "@klaveo/ui": "workspace:*",
+    "@tanstack/react-query": "^5.71.5",
+    "lucide-react": "^0.487.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@klaveo/config": "workspace:*",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.8.3",
+    "vite": "^6.2.5",
+    "vitest": "^3.1.1"
+  }
+}
