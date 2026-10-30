@@ -136,7 +136,7 @@ export class ClientVaultEngine {
     const rsa = await generateUserRsaKeyPair(userKey, userId, 2048);
 
     // Intentar registro contra la API; si no esta levantada, operar en modo local cifrado
-    let finalUserId = userId;
+    let finalUserId: string = userId;
     try {
       const apiRes = await this.sdk.register({
         email: params.email,
