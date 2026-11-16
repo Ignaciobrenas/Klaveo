@@ -1,0 +1,38 @@
+// Configuracion WXT para compilaciones Manifest V3 en Chrome, Edge y Firefox
+import { defineConfig } from "wxt";
+
+export default defineConfig({
+  modules: ["@wxt-dev/module-react"],
+  manifest: ({ browser }) => ({
+    name: "Klaveo — Gestor de contraseñas",
+    description:
+      "Boveda zero-knowledge con autorrelleno seguro, generador y codigos TOTP para equipos.",
+    version: "1.0.0",
+    icons: {
+      16: "icon/16.png",
+      32: "icon/32.png",
+      48: "icon/48.png",
+      128: "icon/128.png",
+    },
+    action: {
+      default_title: "Klaveo",
+      default_icon: {
+        16: "icon/16.png",
+        32: "icon/32.png",
+        48: "icon/48.png",
+      },
+    },
+    permissions: ["storage", "alarms", "contextMenus", "idle", "tabs", "clipboardWrite"],
+    optional_host_permissions: ["https://*/*", "http://*/*"],
+    ...(browser === "firefox"
+      ? {
+          browser_specific_settings: {
+            gecko: {
+              id: "klaveo@klaveo.dev",
+              strict_min_version: "121.0",
+            },
+          },
+        }
+      : {}),
+  }),
+});
