@@ -1,0 +1,123 @@
+# Pila de produccion endurecida de Klaveo: PostgreSQL 16, API solo lectura, Caddy HTTPS y copias cifradas con age
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vault
+      POSTGRES_USER: vault
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    secrets:
+      - db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vault -d vault"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  api:
+    image: ${API_IMAGE:-ghcr.io/klaveo/klaveo-api:latest}
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      AUTO_MIGRATE: "true"
+      DATABASE_URL_FILE: /run/secrets/database_url
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      SALT_PEPPER_FILE: /run/secrets/salt_pepper
+      SMTP_URL_FILE: /run/secrets/smtp_url
+      PUBLIC_URL: https://${DOMAIN}
+    secrets:
+      - database_url
+      - jwt_secret
+      - salt_pepper
+      - smtp_url
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./apps/web/dist:/srv/web:ro
+      - ./apps/admin/dist:/srv/admin:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  backup:
+    image: ${BACKUP_IMAGE:-ghcr.io/klaveo/klaveo-backup:latest}
+    build:
+      context: .
+      dockerfile: infra/docker/backup.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: vault
+      PGDATABASE: vault
+      PGPASSWORD_FILE: /run/secrets/db_password
+      AGE_RECIPIENT_FILE: /run/secrets/backup_recipient
+      BACKUP_DIR: /backups
+    volumes:
+      - backups:/backups
+    secrets:
+      - db_password
+      - backup_recipient
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:
+  backups:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
+  database_url:
+    file: ./secrets/database_url
+  jwt_secret:
+    file: ./secrets/jwt_secret
+  salt_pepper:
+    file: ./secrets/salt_pepper
+  smtp_url:
+    file: ./secrets/smtp_url
+  backup_recipient:
+    file: ./secrets/backup_recipient

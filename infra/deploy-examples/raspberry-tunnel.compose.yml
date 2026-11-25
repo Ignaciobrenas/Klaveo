@@ -1,0 +1,10 @@
+# Ejemplo de despliegue en Mini PC o Raspberry Pi en oficina mediante Cloudflare Tunnel (sin abrir puertos)
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - caddy
