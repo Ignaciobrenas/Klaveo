@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Corpus de formularios de autorrelleno — Klaveo</title>
+  </head>
+  <body>
+    <h1>Corpus sintetico de pruebas de autorrelleno</h1>
+
+    <!-- Caso 1: Acceso estandar con autocomplete semantico -->
+    <form id="form-login-standard" action="#login">
+      <label for="std-email">Correo</label>
+      <input id="std-email" name="email" type="email" autocomplete="username" required />
+      <label for="std-pass">Contraseña</label>
+      <input id="std-pass" name="password" type="password" autocomplete="current-password" required />
+      <button type="submit">Entrar</button>
+    </form>
+
+    <!-- Caso 2: Cambio de contraseña con doble campo password -->
+    <form id="form-password-change" action="#change">
+      <label for="chg-new">Nueva contraseña</label>
+      <input id="chg-new" name="new_password" type="password" autocomplete="new-password" />
+      <label for="chg-confirm">Confirmar</label>
+      <input id="chg-confirm" name="confirm_password" type="password" autocomplete="new-password" />
+      <button type="submit">Actualizar</button>
+    </form>
+
+    <!-- Caso 3: Campo oculto malicioso (debe ser ignorado por isElementTrulyVisible) -->
+    <form id="form-hidden-honeypot" action="#trap">
+      <input id="trap-user" name="username" type="text" style="opacity: 0; width: 1px; height: 1px" />
+      <input id="trap-pass" name="password" type="password" style="display: none" />
+    </form>
+
+    <!-- Caso 4: Campo TOTP independiente -->
+    <form id="form-totp" action="#totp">
+      <label for="otp-code">Codigo de 6 digitos</label>
+      <input id="otp-code" name="totp" type="text" autocomplete="one-time-code" inputmode="numeric" />
+      <button type="submit">Verificar</button>
+    </form>
+
+    <!-- Caso 5: Formulario dentro de Shadow DOM abierto -->
+    <div id="shadow-login-host"></div>
+    <script>
+      const host = document.getElementById("shadow-login-host");
+      const shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = `
+        <form>
+          <input type="email" name="user" autocomplete="username" placeholder="Correo Shadow" />
+          <input type="password" name="pass" autocomplete="current-password" placeholder="Clave Shadow" />
+          <button type="submit">Acceder</button>
+        </form>
+      `;
+    </script>
+  </body>
+</html>
