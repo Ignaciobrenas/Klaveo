@@ -1,4 +1,4 @@
-// Generador de contraseñas y frases de paso con vista previa y medidor local
+// Generador de contraseñas y frases de paso completamente localizado (es/en) con bordes redondeados
 import React, { useMemo, useState } from "react";
 import { Copy, RefreshCw } from "lucide-react";
 import {
@@ -6,11 +6,13 @@ import {
   generatePassphrase,
   generatePassword,
 } from "@klaveo/crypto";
+import { type Locale, translate } from "@klaveo/shared";
 import { Badge, Button, Checkbox, Input, Select, Switch } from "@klaveo/ui";
 
 export const GeneratorView: React.FC<{
+  locale: Locale;
   onCopy: (label: string, value: string) => void;
-}> = ({ onCopy }) => {
+}> = ({ locale, onCopy }) => {
   const [mode, setMode] = useState<"password" | "passphrase">("password");
   const [length, setLength] = useState(20);
   const [uppercase, setUppercase] = useState(true);
@@ -23,6 +25,9 @@ export const GeneratorView: React.FC<{
   const [capitalize, setCapitalize] = useState(true);
   const [includeNumber, setIncludeNumber] = useState(true);
   const [seed, setSeed] = useState(0);
+
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
 
   const generated = useMemo(() => {
     void seed;
@@ -61,44 +66,42 @@ export const GeneratorView: React.FC<{
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-6">
       <header>
-        <h1 className="text-title text-text">Generador de contraseñas</h1>
-        <p className="mt-1 text-caption">
-          Generacion criptografica local mediante WebCrypto sin sesgo de modulo.
-        </p>
+        <h1 className="text-title text-text">{t("gen.title")}</h1>
+        <p className="mt-1 text-caption">{t("gen.subtitle")}</p>
       </header>
 
-      <div className="rounded-panel border border-border bg-surface p-5">
-        <div className="flex items-center justify-between gap-3 rounded-control border border-border bg-bg px-4 py-4">
+      <div className="rounded-panel border border-border bg-surface p-5 shadow-panel">
+        <div className="flex items-center justify-between gap-3 rounded-card border border-border bg-bg px-4 py-4">
           <code className="break-all text-[18px] text-accent text-secret">{generated}</code>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
               size="compact"
               variant="secondary"
               onClick={() => setSeed((s) => s + 1)}
-              aria-label="Regenerar"
+              aria-label={t("gen.regenerate")}
             >
               <RefreshCw className="h-4 w-4" strokeWidth={1.5} />
             </Button>
-            <Button size="compact" onClick={() => onCopy("Contraseña generada", generated)}>
+            <Button size="compact" onClick={() => onCopy(t("vault.password"), generated)}>
               <Copy className="h-4 w-4" strokeWidth={1.5} />
-              Copiar
+              {t("common.copy")}
             </Button>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between text-[13px]">
-          <span className="text-muted">Fortaleza estimada</span>
+          <span className="text-muted">{t("gen.estimatedStrength")}</span>
           <Badge variant={strength.score >= 3 ? "primary" : "warning"}>{strength.label}</Badge>
         </div>
       </div>
 
-      <div className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
+      <div className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
         <Select
-          label="Modo"
+          label={t("gen.mode")}
           value={mode}
           onChange={(e) => setMode(e.target.value as "password" | "passphrase")}
           options={[
-            { value: "password", label: "Contraseña aleatoria" },
-            { value: "passphrase", label: "Frase de paso memorable" },
+            { value: "password", label: t("gen.modePassword") },
+            { value: "passphrase", label: t("gen.modePassphrase") },
           ]}
         />
 
@@ -106,8 +109,8 @@ export const GeneratorView: React.FC<{
           <>
             <div className="flex flex-col gap-1.5">
               <div className="flex justify-between text-[13px]">
-                <span className="font-medium text-text">Longitud</span>
-                <span className="text-secret text-accent">{length} caracteres</span>
+                <span className="font-medium text-text">{t("gen.length")}</span>
+                <span className="text-secret text-accent">{t("gen.characters", { count: length })}</span>
               </div>
               <input
                 type="range"
@@ -119,23 +122,23 @@ export const GeneratorView: React.FC<{
               />
             </div>
             <div className="grid grid-cols-2 gap-3 pt-1">
-              <Checkbox checked={uppercase} onCheckedChange={setUppercase} label="Mayusculas (A-Z)" />
-              <Checkbox checked={lowercase} onCheckedChange={setLowercase} label="Minusculas (a-z)" />
-              <Checkbox checked={digits} onCheckedChange={setDigits} label="Numeros (0-9)" />
-              <Checkbox checked={symbols} onCheckedChange={setSymbols} label="Simbolos (!@#$)" />
+              <Checkbox checked={uppercase} onCheckedChange={setUppercase} label={t("gen.uppercase")} />
+              <Checkbox checked={lowercase} onCheckedChange={setLowercase} label={t("gen.lowercase")} />
+              <Checkbox checked={digits} onCheckedChange={setDigits} label={t("gen.digits")} />
+              <Checkbox checked={symbols} onCheckedChange={setSymbols} label={t("gen.symbols")} />
             </div>
             <Switch
               checked={excludeAmbiguous}
               onCheckedChange={setExcludeAmbiguous}
-              label="Evitar caracteres ambiguos"
-              description="Excluye I, l, 1, O y 0 para facilitar la lectura."
+              label={t("gen.excludeAmbiguous")}
+              description={t("gen.excludeAmbiguousDesc")}
             />
           </>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3">
               <Input
-                label="Numero de palabras"
+                label={t("gen.words")}
                 type="number"
                 min={3}
                 max={12}
@@ -143,21 +146,17 @@ export const GeneratorView: React.FC<{
                 onChange={(e) => setWords(Math.max(3, Math.min(12, Number(e.target.value) || 5)))}
               />
               <Input
-                label="Separador"
+                label={t("gen.separator")}
                 value={separator}
                 maxLength={4}
                 onChange={(e) => setSeparator(e.target.value)}
               />
             </div>
-            <Switch
-              checked={capitalize}
-              onCheckedChange={setCapitalize}
-              label="Capitalizar palabras"
-            />
+            <Switch checked={capitalize} onCheckedChange={setCapitalize} label={t("gen.capitalize")} />
             <Switch
               checked={includeNumber}
               onCheckedChange={setIncludeNumber}
-              label="Incluir un digito aleatorio"
+              label={t("gen.includeNumber")}
             />
           </>
         )}

@@ -1,16 +1,28 @@
-// Pantallas de inicio de sesion (con selector 2FA), registro y desbloqueo de boveda
+// Pantallas de inicio de sesion (con selector 2FA), registro y desbloqueo de boveda con tema e i18n completo
 import React, { useState } from "react";
 import { KeyRound, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import { type Locale, translate } from "@klaveo/shared";
-import { Banner, Button, Input, KlaveoLogo, PasswordField } from "@klaveo/ui";
+import {
+  Banner,
+  Button,
+  Input,
+  KlaveoLogo,
+  LocaleToggle,
+  PasswordField,
+  type ThemeMode,
+  ThemeToggle,
+} from "@klaveo/ui";
 
 export interface AuthScreensProps {
   mode: "login" | "register" | "unlock";
   locale: Locale;
+  theme: ThemeMode;
   lockedEmail?: string;
   loading: boolean;
   error: string | null;
   requires2fa: boolean;
+  onLocaleChange: (locale: Locale) => void;
+  onThemeChange: (theme: ThemeMode) => void;
   onSwitchMode: (mode: "login" | "register") => void;
   onLogin: (payload: {
     email: string;
@@ -25,10 +37,13 @@ export interface AuthScreensProps {
 export const AuthScreens: React.FC<AuthScreensProps> = ({
   mode,
   locale,
+  theme,
   lockedEmail,
   loading,
   error,
   requires2fa,
+  onLocaleChange,
+  onThemeChange,
   onSwitchMode,
   onLogin,
   onRegister,
@@ -39,6 +54,8 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   const [password, setPassword] = useState("");
   const [twoFactorMethod, setTwoFactorMethod] = useState<"totp" | "webauthn" | "recovery">("totp");
   const [twoFactorCode, setTwoFactorCode] = useState("");
+
+  const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,24 +72,30 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-4 py-10">
-      <div className="w-full max-w-[420px] rounded-panel border border-border bg-surface p-7">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-10">
+      {/* Barra superior discreta con selector de tema e idioma */}
+      <div className="mb-5 flex w-full max-w-[432px] items-center justify-between gap-2">
+        <LocaleToggle locale={locale} onChange={onLocaleChange} />
+        <ThemeToggle theme={theme} onChange={onThemeChange} locale={locale} compact />
+      </div>
+
+      <div className="w-full max-w-[432px] rounded-panel border border-border bg-surface p-7 shadow-panel">
         <div className="mb-6 flex items-center justify-between">
           <KlaveoLogo size={26} showWordmark />
           {mode === "unlock" && (
-            <span className="inline-flex items-center gap-1.5 text-caption">
+            <span className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-raised px-2.5 py-0.5 text-caption">
               <Lock className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
-              Bloqueada
+              {t("auth.lockedBadge")}
             </span>
           )}
         </div>
 
         <h1 className="text-title text-text">
           {mode === "register"
-            ? translate(locale, "auth.registerTitle")
+            ? t("auth.registerTitle")
             : mode === "unlock"
-              ? translate(locale, "auth.unlockTitle")
-              : translate(locale, "auth.loginTitle")}
+              ? t("auth.unlockTitle")
+              : t("auth.loginTitle")}
         </h1>
 
         {mode === "unlock" && lockedEmail && (
@@ -82,32 +105,32 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         <form onSubmit={handleSubmit} className="mt-5 flex flex-col gap-4">
           {mode === "register" && (
             <Input
-              label="Nombre completo"
+              label={t("auth.fullName")}
               name="fullname"
               autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ignacio Brenas"
+              placeholder={t("auth.fullNamePlaceholder")}
               required
             />
           )}
 
           {mode !== "unlock" && (
             <Input
-              label={translate(locale, "auth.email")}
+              label={t("auth.email")}
               type="email"
               name="email"
               autoComplete="username"
               spellCheck={false}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="usuario@empresa.es"
+              placeholder={t("auth.emailPlaceholder")}
               required
             />
           )}
 
           <PasswordField
-            label={translate(locale, "auth.masterPassword")}
+            label={t("auth.masterPassword")}
             name="password"
             autoComplete={mode === "register" ? "new-password" : "current-password"}
             value={password}
@@ -117,22 +140,22 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
           />
 
           {mode === "register" && (
-            <Banner variant="warning" title="Cifrado zero-knowledge">
-              {translate(locale, "auth.masterPasswordWarning")}
+            <Banner variant="warning" title={t("auth.zeroKnowledgeTitle")}>
+              {t("auth.masterPasswordWarning")}
             </Banner>
           )}
 
           {requires2fa && mode === "login" && (
-            <div className="flex flex-col gap-3 rounded-control border border-border bg-bg p-3.5">
+            <div className="flex flex-col gap-3 rounded-card border border-border bg-bg p-3.5">
               <div className="text-[13px] font-medium text-text">
-                Verificacion en dos pasos
+                {t("auth.twoFactorTitle")}
               </div>
               <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
-                    { id: "totp", label: "TOTP", icon: Smartphone },
-                    { id: "webauthn", label: "Llave", icon: KeyRound },
-                    { id: "recovery", label: "Respaldo", icon: ShieldCheck },
+                    { id: "totp", label: t("auth.twoFactorTotp"), icon: Smartphone },
+                    { id: "webauthn", label: t("auth.twoFactorKey"), icon: KeyRound },
+                    { id: "recovery", label: t("auth.twoFactorRecovery"), icon: ShieldCheck },
                   ] as const
                 ).map((m) => {
                   const Icon = m.icon;
@@ -141,9 +164,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => setTwoFactorMethod(m.id)}
-                      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-control border text-[12px] cursor-pointer ${
+                      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-control border text-[12px] transition-colors cursor-pointer ${
                         twoFactorMethod === m.id
-                          ? "border-accent bg-raised text-text"
+                          ? "border-accent bg-raised text-text font-medium"
                           : "border-border bg-surface text-muted hover:text-text"
                       }`}
                     >
@@ -154,12 +177,12 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                 })}
               </div>
               <Input
-                label={translate(locale, "auth.twoFactorCode")}
+                label={t("auth.twoFactorCode")}
                 inputMode={twoFactorMethod === "totp" ? "numeric" : "text"}
                 autoComplete="one-time-code"
                 value={twoFactorCode}
                 onChange={(e) => setTwoFactorCode(e.target.value)}
-                placeholder={twoFactorMethod === "totp" ? "123456" : "Codigo de verificacion"}
+                placeholder={twoFactorMethod === "totp" ? "123456" : t("auth.twoFactorPlaceholder")}
                 required
               />
             </div>
@@ -169,10 +192,10 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
 
           <Button type="submit" loading={loading} className="w-full mt-1">
             {mode === "register"
-              ? translate(locale, "auth.createAccount")
+              ? t("auth.createAccount")
               : mode === "unlock"
-                ? translate(locale, "auth.unlock")
-                : translate(locale, "auth.signIn")}
+                ? t("auth.unlock")
+                : t("auth.signIn")}
           </Button>
         </form>
 
@@ -183,28 +206,28 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
               onClick={onSignOut}
               className="text-accent hover:underline cursor-pointer"
             >
-              {translate(locale, "auth.signOut")}
+              {t("auth.signOut")}
             </button>
           ) : mode === "login" ? (
             <span>
-              Sin cuenta todavia?{" "}
+              {t("auth.noAccountYet")}{" "}
               <button
                 type="button"
                 onClick={() => onSwitchMode("register")}
                 className="text-accent hover:underline cursor-pointer"
               >
-                Crear cuenta
+                {t("auth.createAccount")}
               </button>
             </span>
           ) : (
             <span>
-              Ya tienes cuenta?{" "}
+              {t("auth.haveAccount")}{" "}
               <button
                 type="button"
                 onClick={() => onSwitchMode("login")}
                 className="text-accent hover:underline cursor-pointer"
               >
-                Iniciar sesion
+                {t("auth.signIn")}
               </button>
             </span>
           )}

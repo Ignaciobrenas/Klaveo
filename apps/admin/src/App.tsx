@@ -1,4 +1,4 @@
-// Consola de administracion empresarial de Klaveo: resumen, miembros, grupos/colecciones, politicas, eventos, informes y SSO/SCIM
+// Consola de administracion empresarial de Klaveo con modo oscuro/claro, bordes redondeados e i18n completo (es/en)
 import React, { useMemo, useState } from "react";
 import {
   Activity,
@@ -20,6 +20,7 @@ import {
   type OrgPolicies,
   orgPoliciesSchema,
   type OrgRole,
+  translate,
 } from "@klaveo/shared";
 import {
   Badge,
@@ -29,10 +30,14 @@ import {
   Dialog,
   Input,
   KlaveoLogo,
+  LocaleToggle,
   Select,
   Switch,
   type TableColumn,
+  ThemeToggle,
   ToastProvider,
+  useLocale,
+  useTheme,
   useToast,
 } from "@klaveo/ui";
 
@@ -44,9 +49,10 @@ interface AdminMember {
   email: string;
   role: OrgRole;
   twoFactor: boolean;
-  status: "Activo" | "Invitado" | "Pendiente confirmar" | "Revocado";
+  status: "active" | "invited" | "revoked";
   recoveryEnrolled: boolean;
-  lastAccess: string;
+  lastAccessEs: string;
+  lastAccessEn: string;
 }
 
 interface AdminEvent {
@@ -65,9 +71,10 @@ const INITIAL_MEMBERS: AdminMember[] = [
     email: "marta.ruiz@empresa.es",
     role: "admin",
     twoFactor: true,
-    status: "Activo",
+    status: "active",
     recoveryEnrolled: true,
-    lastAccess: "hoy",
+    lastAccessEs: "hoy",
+    lastAccessEn: "today",
   },
   {
     id: "m-2",
@@ -75,9 +82,10 @@ const INITIAL_MEMBERS: AdminMember[] = [
     email: "pau.serra@empresa.es",
     role: "member",
     twoFactor: false,
-    status: "Activo",
+    status: "active",
     recoveryEnrolled: true,
-    lastAccess: "ayer",
+    lastAccessEs: "ayer",
+    lastAccessEn: "yesterday",
   },
   {
     id: "m-3",
@@ -85,9 +93,10 @@ const INITIAL_MEMBERS: AdminMember[] = [
     email: "laia.vidal@empresa.es",
     role: "member",
     twoFactor: true,
-    status: "Invitado",
+    status: "invited",
     recoveryEnrolled: false,
-    lastAccess: "nunca",
+    lastAccessEs: "nunca",
+    lastAccessEn: "never",
   },
   {
     id: "m-4",
@@ -95,9 +104,10 @@ const INITIAL_MEMBERS: AdminMember[] = [
     email: "carlos.mendez@empresa.es",
     role: "auditor",
     twoFactor: true,
-    status: "Activo",
+    status: "active",
     recoveryEnrolled: false,
-    lastAccess: "hace 2 dias",
+    lastAccessEs: "hace 2 días",
+    lastAccessEn: "2 days ago",
   },
 ];
 
@@ -115,7 +125,7 @@ const INITIAL_EVENTS: AdminEvent[] = [
     createdAt: "2026-11-06 09:41",
     actor: "pau.serra@empresa.es",
     type: "cipher.accessed",
-    target: "AWS Produccion (eu-west-1)",
+    target: "AWS Production (eu-west-1)",
     ip: "83.42.19.104",
   },
   {
@@ -131,24 +141,20 @@ const INITIAL_EVENTS: AdminEvent[] = [
     createdAt: "2026-11-05 16:05",
     actor: "scim-okta",
     type: "scim.group_synced",
-    target: "Ingenieria Plataforma",
+    target: "Platform Engineering",
     ip: "52.18.90.12",
   },
 ];
 
-const ROLE_LABELS: Record<OrgRole, string> = {
-  owner: "Propietario",
-  admin: "Admin",
-  manager: "Gestor",
-  member: "Miembro",
-  auditor: "Auditor",
-};
-
 function AdminConsoleInner() {
   const { pushToast } = useToast();
+  const { theme, setTheme } = useTheme();
+  const { locale, setLocale } = useLocale();
   const [tab, setTab] = useState<AdminTab>("members");
 
-  // Estado de miembros y filtros
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
+
   const [members, setMembers] = useState<AdminMember[]>(INITIAL_MEMBERS);
   const [memberQuery, setMemberQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
@@ -159,28 +165,42 @@ function AdminConsoleInner() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<OrgRole>("member");
 
-  // Colecciones y grupos
   const [collections] = useState([
-    { id: "col-1", name: "Infraestructura Cloud", items: 38, groups: "DevOps, SRE", permission: "Editar" },
-    { id: "col-2", name: "Banca y Facturacion", items: 14, groups: "Finanzas", permission: "Ver sin revelar" },
-    { id: "col-3", name: "Redes Sociales y Marca", items: 22, groups: "Marketing", permission: "Gestionar" },
+    { id: "col-1", name: "Cloud Infrastructure", items: 38, groups: "DevOps, SRE", permEs: "Editar", permEn: "Edit" },
+    { id: "col-2", name: "Finance & Banking", items: 14, groups: "Finance", permEs: "Ver sin revelar", permEn: "View hidden" },
+    { id: "col-3", name: "Brand & Social", items: 22, groups: "Marketing", permEs: "Gestionar", permEn: "Manage" },
   ]);
 
-  // Politicas empresariales (las 9 politicas de la seccion 8.2)
   const [policies, setPolicies] = useState<OrgPolicies>(() =>
     orgPoliciesSchema.parse({ requireTwoFactor: true, maxVaultTimeoutMinutes: 15 }),
   );
 
-  // Auditoria y eventos
   const [events, setEvents] = useState<AdminEvent[]>(INITIAL_EVENTS);
   const [eventFilter, setEventFilter] = useState("");
 
-  // SSO y SCIM
   const [ssoProtocol, setSsoProtocol] = useState<"oidc" | "saml">("oidc");
   const [ssoEnabled, setSsoEnabled] = useState(true);
   const [ssoIssuer, setSsoIssuer] = useState("https://login.microsoftonline.com/tenant-id/v2.0");
   const [verifiedDomains, setVerifiedDomains] = useState("empresa.es, ops.empresa.es");
   const [scimTokenPreview, setScimTokenPreview] = useState<string | null>(null);
+
+  const roleLabel = (role: OrgRole) => {
+    const map: Record<OrgRole, string> = {
+      owner: t("admin.roleOwner"),
+      admin: t("admin.roleAdmin"),
+      manager: t("admin.roleManager"),
+      member: t("admin.roleMember"),
+      auditor: t("admin.roleAuditor"),
+    };
+    return map[role];
+  };
+
+  const statusLabel = (s: AdminMember["status"]) =>
+    s === "active"
+      ? t("admin.statusActive")
+      : s === "revoked"
+        ? t("admin.statusRevoked")
+        : t("admin.statusInvited");
 
   const filteredMembers = useMemo(() => {
     const q = memberQuery.trim().toLowerCase();
@@ -199,7 +219,7 @@ function AdminConsoleInner() {
   const memberColumns: TableColumn<AdminMember>[] = [
     {
       key: "name",
-      header: "Nombre",
+      header: t("admin.colName"),
       sortable: true,
       sortValue: (m) => m.name,
       render: (m) => (
@@ -211,50 +231,46 @@ function AdminConsoleInner() {
     },
     {
       key: "role",
-      header: "Rol",
+      header: t("admin.colRole"),
       sortable: true,
       sortValue: (m) => m.role,
-      render: (m) => <Badge variant="neutral">{ROLE_LABELS[m.role]}</Badge>,
+      render: (m) => <Badge variant="neutral">{roleLabel(m.role)}</Badge>,
     },
     {
       key: "twoFactor",
-      header: "2FA",
+      header: t("admin.col2fa"),
       render: (m) =>
         m.twoFactor ? (
-          <Badge variant="primary">Activo</Badge>
+          <Badge variant="primary">{t("common.enabled")}</Badge>
         ) : (
-          <Badge variant="warning">Falta</Badge>
+          <Badge variant="warning">{t("admin.twoFaMissing")}</Badge>
         ),
     },
     {
       key: "status",
-      header: "Estado",
+      header: t("admin.colStatus"),
       sortable: true,
       sortValue: (m) => m.status,
       render: (m) => (
         <Badge
-          variant={
-            m.status === "Activo"
-              ? "primary"
-              : m.status === "Revocado"
-                ? "danger"
-                : "info"
-          }
+          variant={m.status === "active" ? "primary" : m.status === "revoked" ? "danger" : "info"}
         >
-          {m.status}
+          {statusLabel(m.status)}
         </Badge>
       ),
     },
     {
       key: "lastAccess",
-      header: "Acceso",
-      render: (m) => <span className="text-muted">{m.lastAccess}</span>,
+      header: t("admin.colAccess"),
+      render: (m) => (
+        <span className="text-muted">{locale === "en" ? m.lastAccessEn : m.lastAccessEs}</span>
+      ),
     },
   ];
 
   const handleBulkRevoke = () => {
     setMembers((prev) =>
-      prev.map((m) => (selectedMembers.has(m.id) ? { ...m, status: "Revocado" } : m)),
+      prev.map((m) => (selectedMembers.has(m.id) ? { ...m, status: "revoked" } : m)),
     );
     setEvents((prev) => [
       {
@@ -262,55 +278,58 @@ function AdminConsoleInner() {
         createdAt: new Date().toISOString().slice(0, 16).replace("T", " "),
         actor: "admin@empresa.es",
         type: "org.members_bulk_revoked",
-        target: `${selectedMembers.size} miembros`,
+        target: `${selectedMembers.size} members`,
         ip: "127.0.0.1",
       },
       ...prev,
     ]);
     setSelectedMembers(new Set());
-    pushToast({ message: "Acceso revocado y evento registrado en auditoria." });
+    pushToast({ message: t("admin.revokedToast") });
   };
 
   const handleExportEventsCsv = () => {
-    const header = "fecha,actor,tipo,objetivo,ip";
+    const header = "date,actor,type,target,ip";
     const lines = events.map((e) => `${e.createdAt},${e.actor},${e.type},${e.target},${e.ip}`);
     const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "klaveo-eventos-auditoria.csv";
+    a.download = "klaveo-audit-events.csv";
     a.click();
     URL.revokeObjectURL(url);
-    pushToast({ message: "Registro de eventos exportado en CSV." });
+    pushToast({ message: t("admin.eventsExportedToast") });
   };
 
-  const nav: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = [
-    { id: "overview", label: "Resumen", icon: LayoutDashboard },
-    { id: "members", label: "Miembros", icon: Users },
-    { id: "collections", label: "Grupos y colecciones", icon: FolderLock },
-    { id: "policies", label: "Politicas", icon: SlidersHorizontal },
-    { id: "events", label: "Registro de eventos", icon: Activity },
-    { id: "reports", label: "Informes", icon: FileBarChart },
-    { id: "sso", label: "SSO y SCIM", icon: KeyRound },
+  const nav: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }> = [
+    { id: "overview", label: t("admin.overview"), icon: LayoutDashboard },
+    { id: "members", label: t("admin.members"), icon: Users },
+    { id: "collections", label: t("admin.groups"), icon: FolderLock },
+    { id: "policies", label: t("admin.policies"), icon: SlidersHorizontal },
+    { id: "events", label: t("admin.events"), icon: Activity },
+    { id: "reports", label: t("admin.reports"), icon: FileBarChart },
+    { id: "sso", label: t("admin.ssoScim"), icon: KeyRound },
   ];
 
-  const missing2faCount = members.filter((m) => !m.twoFactor && m.status !== "Revocado").length;
+  const missing2faCount = members.filter((m) => !m.twoFactor && m.status !== "revoked").length;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-bg text-text">
-      {/* Barra lateral fija 240 px */}
-      <aside className="flex w-[240px] shrink-0 flex-col border-r border-border bg-surface">
-        <div className="flex h-14 items-center gap-2.5 border-b border-border px-4">
+      <aside className="flex w-[252px] shrink-0 flex-col border-r border-border bg-surface">
+        <div className="flex h-14 items-center justify-between border-b border-border px-4">
           <KlaveoLogo size={22} showWordmark />
-          <Badge variant="primary">Admin</Badge>
+          <Badge variant="primary">{t("admin.badge")}</Badge>
         </div>
 
         <div className="border-b border-border px-4 py-3">
-          <div className="text-[13px] font-medium text-text">Klaveo Operaciones SL</div>
-          <div className="text-caption">Plan Empresa · Region UE</div>
+          <div className="text-[13px] font-medium text-text">Klaveo Operations SL</div>
+          <div className="text-caption">{t("admin.planSubtitle")}</div>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1 p-2" aria-label="Secciones de administracion">
+        <nav className="flex flex-1 flex-col gap-1 p-2.5" aria-label={t("admin.badge")}>
           {nav.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -319,7 +338,7 @@ function AdminConsoleInner() {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] cursor-pointer ${
+                className={`flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active
                     ? "bg-raised text-text font-medium"
                     : "text-muted hover:bg-raised/60 hover:text-text"
@@ -332,47 +351,48 @@ function AdminConsoleInner() {
           })}
         </nav>
 
-        <div className="border-t border-border p-3 text-caption">
-          Zero-knowledge activo · El servidor no descifra credenciales.
+        <div className="border-t border-border p-3 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <LocaleToggle locale={locale} onChange={setLocale} />
+            <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
+          </div>
+          <div className="text-caption">{t("admin.zeroKnowledgeFooter")}</div>
         </div>
       </aside>
 
-      {/* Panel principal */}
       <main className="flex-1 overflow-y-auto p-6">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
           {tab === "overview" && (
             <>
               <header>
-                <h1 className="text-title text-text">Resumen de seguridad</h1>
-                <p className="mt-1 text-caption">
-                  Estado consolidado de cumplimiento, adopcion de 2FA y actividad reciente.
-                </p>
+                <h1 className="text-title text-text">{t("admin.overviewTitle")}</h1>
+                <p className="mt-1 text-caption">{t("admin.overviewSubtitle")}</p>
               </header>
 
               {missing2faCount > 0 && (
                 <Banner
                   variant="warning"
-                  title={`${missing2faCount} miembro(s) sin autenticacion en dos pasos`}
+                  title={t("admin.missing2faAlert", { count: missing2faCount })}
                   action={
                     <Button size="compact" variant="secondary" onClick={() => setTab("members")}>
-                      Revisar miembros
+                      {t("admin.reviewMembers")}
                     </Button>
                   }
                 >
-                  La politica de 2FA obligatorio exige completar la configuracion en todas las cuentas activas.
+                  {t("admin.missing2faDesc")}
                 </Banner>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
-                  { label: "Miembros activos", value: members.filter((m) => m.status === "Activo").length, icon: Users },
-                  { label: "Adopcion 2FA", value: `${Math.round(((members.length - missing2faCount) / members.length) * 100)} %`, icon: Shield },
-                  { label: "Colecciones cifradas", value: collections.length, icon: FolderLock },
-                  { label: "Eventos ultimas 24 h", value: events.length, icon: Activity },
+                  { label: t("admin.kpiActiveMembers"), value: members.filter((m) => m.status === "active").length, icon: Users },
+                  { label: t("admin.kpi2faAdoption"), value: `${Math.round(((members.length - missing2faCount) / members.length) * 100)} %`, icon: Shield },
+                  { label: t("admin.kpiCollections"), value: collections.length, icon: FolderLock },
+                  { label: t("admin.kpiEvents24h"), value: events.length, icon: Activity },
                 ].map((kpi) => {
                   const Icon = kpi.icon;
                   return (
-                    <div key={kpi.label} className="rounded-panel border border-border bg-surface p-4">
+                    <div key={kpi.label} className="rounded-panel border border-border bg-surface p-4 shadow-panel">
                       <div className="flex items-center justify-between text-muted text-[12px]">
                         <span>{kpi.label}</span>
                         <Icon className="h-4 w-4" strokeWidth={1.5} />
@@ -391,70 +411,68 @@ function AdminConsoleInner() {
             <>
               <header className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="text-title text-text">Miembros</h1>
-                  <p className="mt-1 text-caption">
-                    Invita, confirma claves RSA-OAEP, gestiona recuperacion de cuenta y revoca accesos.
-                  </p>
+                  <h1 className="text-title text-text">{t("admin.members")}</h1>
+                  <p className="mt-1 text-caption">{t("admin.membersSubtitle")}</p>
                 </div>
                 <Button onClick={() => setInviteOpen(true)}>
                   <UserPlus className="h-4 w-4" strokeWidth={1.5} />
-                  Invitar miembros
+                  {t("admin.inviteMembers")}
                 </Button>
               </header>
 
-              <div className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface p-3">
+              <div className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface p-3 shadow-panel">
                 <div className="relative flex-1 min-w-[200px]">
                   <Search
-                    className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
                     strokeWidth={1.5}
                   />
                   <input
                     value={memberQuery}
                     onChange={(e) => setMemberQuery(e.target.value)}
-                    placeholder="Buscar por nombre o correo..."
-                    className="h-8 w-full rounded-control border border-border bg-bg pl-8 pr-3 text-[13px] text-text placeholder:text-muted"
+                    placeholder={t("admin.searchMembers")}
+                    className="h-8 w-full rounded-control border border-border bg-bg pl-9 pr-3 text-[13px] text-text placeholder:text-muted"
                   />
                 </div>
                 <Select
                   compact
-                  aria-label="Filtrar por rol"
+                  aria-label={t("admin.colRole")}
                   value={roleFilter}
                   onChange={(e) => setRoleFilter(e.target.value)}
                   options={[
-                    { value: "all", label: "Rol: Todos" },
-                    { value: "owner", label: "Propietario" },
-                    { value: "admin", label: "Admin" },
-                    { value: "manager", label: "Gestor" },
-                    { value: "member", label: "Miembro" },
-                    { value: "auditor", label: "Auditor" },
+                    { value: "all", label: t("admin.filterRoleAll") },
+                    { value: "owner", label: t("admin.roleOwner") },
+                    { value: "admin", label: t("admin.roleAdmin") },
+                    { value: "manager", label: t("admin.roleManager") },
+                    { value: "member", label: t("admin.roleMember") },
+                    { value: "auditor", label: t("admin.roleAuditor") },
                   ]}
                 />
                 <Select
                   compact
-                  aria-label="Filtrar por estado"
+                  aria-label={t("admin.colStatus")}
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                   options={[
-                    { value: "all", label: "Estado: Todos" },
-                    { value: "Activo", label: "Activo" },
-                    { value: "Invitado", label: "Invitado" },
-                    { value: "Revocado", label: "Revocado" },
+                    { value: "all", label: t("admin.filterStatusAll") },
+                    { value: "active", label: t("admin.statusActive") },
+                    { value: "invited", label: t("admin.statusInvited") },
+                    { value: "revoked", label: t("admin.statusRevoked") },
                   ]}
                 />
                 <Select
                   compact
-                  aria-label="Filtrar por 2FA"
+                  aria-label={t("admin.col2fa")}
                   value={twoFaFilter}
                   onChange={(e) => setTwoFaFilter(e.target.value)}
                   options={[
-                    { value: "all", label: "2FA: Todos" },
-                    { value: "active", label: "2FA Activo" },
-                    { value: "missing", label: "Falta 2FA" },
+                    { value: "all", label: t("admin.filter2faAll") },
+                    { value: "active", label: t("admin.filter2faActive") },
+                    { value: "missing", label: t("admin.filter2faMissing") },
                   ]}
                 />
                 {selectedMembers.size > 0 && (
                   <Button size="compact" variant="danger" onClick={handleBulkRevoke}>
-                    Revocar ({selectedMembers.size})
+                    {t("admin.revokeBulk", { count: selectedMembers.size })}
                   </Button>
                 )}
               </div>
@@ -473,26 +491,28 @@ function AdminConsoleInner() {
             <>
               <header className="flex items-center justify-between">
                 <div>
-                  <h1 className="text-title text-text">Grupos y colecciones</h1>
-                  <p className="mt-1 text-caption">
-                    Control granular de permisos por grupo: ver, ver sin revelar, editar y gestionar.
-                  </p>
+                  <h1 className="text-title text-text">{t("admin.groups")}</h1>
+                  <p className="mt-1 text-caption">{t("admin.groupsSubtitle")}</p>
                 </div>
                 <Button
                   variant="secondary"
-                  onClick={() => pushToast({ message: "Nueva coleccion cifrada creada con clave de organizacion." })}
+                  onClick={() => pushToast({ message: t("admin.collectionCreatedToast") })}
                 >
                   <Plus className="h-4 w-4" strokeWidth={1.5} />
-                  Nueva coleccion
+                  {t("admin.newCollection")}
                 </Button>
               </header>
               <DataTable
                 rows={collections}
                 columns={[
-                  { key: "name", header: "Coleccion", render: (c) => <span className="font-medium">{c.name}</span> },
-                  { key: "items", header: "Elementos", render: (c) => <span className="text-secret">{c.items}</span> },
-                  { key: "groups", header: "Grupos asignados", render: (c) => <span className="text-muted">{c.groups}</span> },
-                  { key: "permission", header: "Permiso base", render: (c) => <Badge variant="primary">{c.permission}</Badge> },
+                  { key: "name", header: t("admin.colCollection"), render: (c) => <span className="font-medium">{c.name}</span> },
+                  { key: "items", header: t("admin.colItems"), render: (c) => <span className="text-secret">{c.items}</span> },
+                  { key: "groups", header: t("admin.colGroups"), render: (c) => <span className="text-muted">{c.groups}</span> },
+                  {
+                    key: "permission",
+                    header: t("admin.colPermission"),
+                    render: (c) => <Badge variant="primary">{locale === "en" ? c.permEn : c.permEs}</Badge>,
+                  },
                 ]}
               />
             </>
@@ -502,55 +522,49 @@ function AdminConsoleInner() {
             <>
               <header className="flex items-center justify-between">
                 <div>
-                  <h1 className="text-title text-text">Politicas de seguridad</h1>
-                  <p className="mt-1 text-caption">
-                    Las politicas activas se sincronizan automaticamente con el cliente web y las extensiones.
-                  </p>
+                  <h1 className="text-title text-text">{t("admin.policiesTitle")}</h1>
+                  <p className="mt-1 text-caption">{t("admin.policiesSubtitle")}</p>
                 </div>
-                <Button
-                  onClick={() =>
-                    pushToast({ message: "Politicas guardadas y propagadas a todos los miembros." })
-                  }
-                >
-                  Guardar cambios
+                <Button onClick={() => pushToast({ message: t("admin.policiesSavedToast") })}>
+                  {t("common.save")}
                 </Button>
               </header>
 
-              <div className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-5">
+              <div className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-5">
                 <Switch
                   checked={policies.requireTwoFactor}
                   onCheckedChange={(v) => setPolicies({ ...policies, requireTwoFactor: v })}
-                  label="2FA obligatorio para todos los miembros"
-                  description="Exige TOTP o llave WebAuthn activa para acceder a colecciones de la organizacion."
+                  label={t("admin.polRequire2fa")}
+                  description={t("admin.polRequire2faDesc")}
                 />
                 <Switch
                   checked={policies.disableExport}
                   onCheckedChange={(v) => setPolicies({ ...policies, disableExport: v })}
-                  label="Prohibir exportacion de la boveda"
-                  description="Bloquea la descarga de archivos CSV y JSON en web y extension."
+                  label={t("admin.polDisableExport")}
+                  description={t("admin.polDisableExportDesc")}
                 />
                 <Switch
                   checked={policies.disablePersonalVault}
                   onCheckedChange={(v) => setPolicies({ ...policies, disablePersonalVault: v })}
-                  label="Prohibir bovedas personales"
-                  description="Todos los elementos creados deben pertenecer a una coleccion corporativa."
+                  label={t("admin.polDisablePersonal")}
+                  description={t("admin.polDisablePersonalDesc")}
                 />
                 <Switch
                   checked={policies.disableSends}
                   onCheckedChange={(v) => setPolicies({ ...policies, disableSends: v })}
-                  label="Restringir enlaces temporales (Send)"
-                  description="Impide crear enlaces publicos externos desde cuentas corporativas."
+                  label={t("admin.polDisableSends")}
+                  description={t("admin.polDisableSendsDesc")}
                 />
                 <Switch
                   checked={policies.requireSso}
                   onCheckedChange={(v) => setPolicies({ ...policies, requireSso: v })}
-                  label="Inicio de sesion unico (SSO) obligatorio"
-                  description="Los usuarios de dominios verificados autentican via OIDC/SAML y descifran con su maestra."
+                  label={t("admin.polRequireSso")}
+                  description={t("admin.polRequireSsoDesc")}
                 />
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-border pt-4">
                   <Input
-                    label="Longitud minima de contraseña maestra"
+                    label={t("admin.polMinMasterLen")}
                     type="number"
                     min={10}
                     max={64}
@@ -560,7 +574,7 @@ function AdminConsoleInner() {
                     }
                   />
                   <Input
-                    label="Tiempo maximo de bloqueo (min)"
+                    label={t("admin.polMaxTimeout")}
                     type="number"
                     min={1}
                     max={1440}
@@ -570,7 +584,7 @@ function AdminConsoleInner() {
                     }
                   />
                   <Input
-                    label="Memoria minima KDF Argon2id (KiB)"
+                    label={t("admin.polMinKdf")}
                     type="number"
                     min={16384}
                     value={policies.minKdfMemoryKiB}
@@ -587,20 +601,18 @@ function AdminConsoleInner() {
             <>
               <header className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <h1 className="text-title text-text">Registro de eventos y SIEM</h1>
-                  <p className="mt-1 text-caption">
-                    Trazabilidad completa de accesos, cambios de permisos, exportaciones y politicas.
-                  </p>
+                  <h1 className="text-title text-text">{t("admin.eventsTitle")}</h1>
+                  <p className="mt-1 text-caption">{t("admin.eventsSubtitle")}</p>
                 </div>
                 <Button variant="secondary" onClick={handleExportEventsCsv}>
                   <Download className="h-4 w-4" strokeWidth={1.5} />
-                  Exportar CSV
+                  {t("admin.exportEventsCsv")}
                 </Button>
               </header>
 
               <Input
                 compact
-                placeholder="Filtrar por tipo de evento o actor..."
+                placeholder={t("admin.filterEvents")}
                 value={eventFilter}
                 onChange={(e) => setEventFilter(e.target.value)}
               />
@@ -613,11 +625,11 @@ function AdminConsoleInner() {
                     e.actor.toLowerCase().includes(eventFilter.toLowerCase()),
                 )}
                 columns={[
-                  { key: "createdAt", header: "Fecha", render: (e) => <span className="text-secret text-muted">{e.createdAt}</span> },
-                  { key: "type", header: "Evento", render: (e) => <Badge variant="info">{e.type}</Badge> },
-                  { key: "actor", header: "Actor", render: (e) => <span>{e.actor}</span> },
-                  { key: "target", header: "Objetivo", render: (e) => <span className="text-muted">{e.target}</span> },
-                  { key: "ip", header: "IP", render: (e) => <span className="text-secret text-muted">{e.ip}</span> },
+                  { key: "createdAt", header: t("admin.colDate"), render: (e) => <span className="text-secret text-muted">{e.createdAt}</span> },
+                  { key: "type", header: t("admin.colEvent"), render: (e) => <Badge variant="info">{e.type}</Badge> },
+                  { key: "actor", header: t("admin.colActor"), render: (e) => <span>{e.actor}</span> },
+                  { key: "target", header: t("admin.colTarget"), render: (e) => <span className="text-muted">{e.target}</span> },
+                  { key: "ip", header: t("admin.colIp"), render: (e) => <span className="text-secret text-muted">{e.ip}</span> },
                 ]}
               />
             </>
@@ -626,33 +638,27 @@ function AdminConsoleInner() {
           {tab === "reports" && (
             <div className="flex flex-col gap-4">
               <header>
-                <h1 className="text-title text-text">Informes de cumplimiento</h1>
-                <p className="mt-1 text-caption">
-                  Evaluacion continua de cuentas sin 2FA, inscripcion en recuperacion y salud de colecciones.
-                </p>
+                <h1 className="text-title text-text">{t("admin.reportsTitle")}</h1>
+                <p className="mt-1 text-caption">{t("admin.reportsSubtitle")}</p>
               </header>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-panel border border-border bg-surface p-5">
+                <div className="rounded-panel border border-border bg-surface p-5 shadow-panel">
                   <div className="flex items-center gap-2 font-medium text-text">
                     <AlertTriangle className="h-4 w-4 text-warning" strokeWidth={1.5} />
-                    Cuentas sin 2FA activo
+                    {t("admin.reportNo2faTitle")}
                   </div>
                   <p className="mt-2 text-[28px] font-semibold text-secret">{missing2faCount}</p>
-                  <p className="mt-1 text-caption">
-                    Se recomienda enviar recordatorio automatico o activar bloqueo por politica.
-                  </p>
+                  <p className="mt-1 text-caption">{t("admin.reportNo2faDesc")}</p>
                 </div>
-                <div className="rounded-panel border border-border bg-surface p-5">
+                <div className="rounded-panel border border-border bg-surface p-5 shadow-panel">
                   <div className="flex items-center gap-2 font-medium text-text">
                     <CheckCircle2 className="h-4 w-4 text-accent" strokeWidth={1.5} />
-                    Recuperacion de cuenta inscrita
+                    {t("admin.reportRecoveryTitle")}
                   </div>
                   <p className="mt-2 text-[28px] font-semibold text-secret">
                     {members.filter((m) => m.recoveryEnrolled).length} / {members.length}
                   </p>
-                  <p className="mt-1 text-caption">
-                    Copia voluntaria envuelta con la clave de recuperacion de la organizacion.
-                  </p>
+                  <p className="mt-1 text-caption">{t("admin.reportRecoveryDesc")}</p>
                 </div>
               </div>
             </div>
@@ -661,22 +667,20 @@ function AdminConsoleInner() {
           {tab === "sso" && (
             <div className="flex flex-col gap-6">
               <header>
-                <h1 className="text-title text-text">Identidad SSO y aprovisionamiento SCIM 2.0</h1>
-                <p className="mt-1 text-caption">
-                  Compatible con Microsoft Entra ID, Google Workspace, Okta y Keycloak.
-                </p>
+                <h1 className="text-title text-text">{t("admin.ssoTitle")}</h1>
+                <p className="mt-1 text-caption">{t("admin.ssoSubtitle")}</p>
               </header>
 
-              <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
+              <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
                 <Switch
                   checked={ssoEnabled}
                   onCheckedChange={setSsoEnabled}
-                  label="Habilitar inicio de sesion unico (SSO)"
-                  description="El proveedor de identidad autentica al usuario; la contraseña maestra descifra la boveda localmente."
+                  label={t("admin.ssoEnable")}
+                  description={t("admin.ssoEnableDesc")}
                 />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Select
-                    label="Protocolo"
+                    label={t("admin.ssoProtocol")}
                     value={ssoProtocol}
                     onChange={(e) => setSsoProtocol(e.target.value as "oidc" | "saml")}
                     options={[
@@ -685,29 +689,29 @@ function AdminConsoleInner() {
                     ]}
                   />
                   <Input
-                    label="Dominios verificados"
+                    label={t("admin.ssoDomains")}
                     value={verifiedDomains}
                     onChange={(e) => setVerifiedDomains(e.target.value)}
                   />
                 </div>
                 <Input
-                  label={ssoProtocol === "oidc" ? "URL Issuer OIDC" : "URL SSO Entry Point SAML 2.0"}
+                  label={ssoProtocol === "oidc" ? "OIDC Issuer URL" : "SAML 2.0 Entry Point URL"}
                   value={ssoIssuer}
                   onChange={(e) => setSsoIssuer(e.target.value)}
                 />
                 <div>
-                  <Button onClick={() => pushToast({ message: "Configuracion SSO guardada." })}>
-                    Guardar configuracion SSO
+                  <Button onClick={() => pushToast({ message: t("admin.ssoSavedToast") })}>
+                    {t("admin.ssoSave")}
                   </Button>
                 </div>
               </section>
 
-              <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
-                <div className="flex items-center justify-between">
+              <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-4">
                   <div>
-                    <div className="font-medium text-text">Aprovisionamiento SCIM 2.0</div>
+                    <div className="font-medium text-text">{t("admin.scimTitle")}</div>
                     <div className="text-caption text-secret">
-                      Endpoint base: https://vault.empresa.es/api/v1/scim/v2
+                      Endpoint: https://vault.empresa.es/api/v1/scim/v2
                     </div>
                   </div>
                   <Button
@@ -715,14 +719,14 @@ function AdminConsoleInner() {
                     onClick={() => {
                       const tok = `scim_${crypto.randomUUID().replace(/-/g, "")}`;
                       setScimTokenPreview(tok);
-                      pushToast({ message: "Nuevo token SCIM emitido. Copialo ahora." });
+                      pushToast({ message: t("admin.scimToast") });
                     }}
                   >
-                    Generar token SCIM
+                    {t("admin.scimGenerate")}
                   </Button>
                 </div>
                 {scimTokenPreview && (
-                  <Banner variant="info" title="Token SCIM (se muestra una sola vez)">
+                  <Banner variant="info" title={t("admin.scimOnce")}>
                     <code className="text-secret break-all">{scimTokenPreview}</code>
                   </Banner>
                 )}
@@ -732,12 +736,11 @@ function AdminConsoleInner() {
         </div>
       </main>
 
-      {/* Dialogo invitar miembro */}
       <Dialog
         open={inviteOpen}
         onOpenChange={setInviteOpen}
-        title="Invitar miembro"
-        description="El miembro recibira invitacion por correo; tras aceptarla, un administrador confirmara su clave publica RSA."
+        title={t("admin.inviteDialogTitle")}
+        description={t("admin.inviteDialogDesc")}
       >
         <form
           onSubmit={(e) => {
@@ -750,42 +753,43 @@ function AdminConsoleInner() {
                 email: inviteEmail.trim().toLowerCase(),
                 role: inviteRole,
                 twoFactor: false,
-                status: "Invitado",
+                status: "invited",
                 recoveryEnrolled: false,
-                lastAccess: "nunca",
+                lastAccessEs: "nunca",
+                lastAccessEn: "never",
               },
               ...prev,
             ]);
             setInviteEmail("");
             setInviteOpen(false);
-            pushToast({ message: "Invitacion enviada correctamente." });
+            pushToast({ message: t("admin.inviteSentToast") });
           }}
           className="flex flex-col gap-4"
         >
           <Input
-            label="Correo corporativo"
+            label={t("admin.corpEmail")}
             type="email"
             value={inviteEmail}
             onChange={(e) => setInviteEmail(e.target.value)}
-            placeholder="nuevo.miembro@empresa.es"
+            placeholder={t("auth.emailPlaceholder")}
             required
           />
           <Select
-            label="Rol en la organizacion"
+            label={t("admin.orgRole")}
             value={inviteRole}
             onChange={(e) => setInviteRole(e.target.value as OrgRole)}
             options={[
-              { value: "member", label: "Miembro" },
-              { value: "manager", label: "Gestor" },
-              { value: "admin", label: "Administrador" },
-              { value: "auditor", label: "Auditor (solo lectura de eventos e informes)" },
+              { value: "member", label: t("admin.roleMember") },
+              { value: "manager", label: t("admin.roleManager") },
+              { value: "admin", label: t("admin.roleAdmin") },
+              { value: "auditor", label: t("admin.roleAuditor") },
             ]}
           />
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setInviteOpen(false)}>
-              Cancelar
+              {t("common.cancel")}
             </Button>
-            <Button type="submit">Enviar invitacion</Button>
+            <Button type="submit">{t("admin.sendInvite")}</Button>
           </div>
         </form>
       </Dialog>

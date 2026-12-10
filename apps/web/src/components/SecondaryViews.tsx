@@ -1,4 +1,4 @@
-// Vistas de Importar/Exportar, Envios temporales (Send), Organizaciones y Ajustes de cuenta
+// Vistas secundarias localizadas (es/en) con bordes redondeados y controles de tema e idioma
 import React, { useState } from "react";
 import {
   Building2,
@@ -16,57 +16,58 @@ import {
   importVaultItems,
   type Locale,
   type OrgPolicies,
+  translate,
 } from "@klaveo/shared";
 import {
   Badge,
   Banner,
   Button,
   Input,
+  LocaleToggle,
   PasswordField,
   Select,
   Textarea,
   type ThemeMode,
+  ThemeToggle,
 } from "@klaveo/ui";
 import type { VaultCipher, VaultFolder } from "../state/vaultStore.js";
 
-// ---------------------------------------------------------------------------
-// Importar y exportar boveda
-// ---------------------------------------------------------------------------
 export const ImportExportView: React.FC<{
+  locale: Locale;
   ciphers: VaultCipher[];
   folders: VaultFolder[];
   policies: OrgPolicies;
-  onImportItems: (
-    items: ReturnType<typeof importVaultItems>,
-  ) => void;
+  onImportItems: (items: ReturnType<typeof importVaultItems>) => void;
   onNotify: (msg: string) => void;
-}> = ({ ciphers, folders, policies, onImportItems, onNotify }) => {
+}> = ({ locale, ciphers, folders, policies, onImportItems, onNotify }) => {
   const [format, setFormat] = useState<ImportSourceFormat>("bitwarden_json");
   const [rawInput, setRawInput] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
 
   const handleImport = () => {
     try {
       const parsed = importVaultItems(format, rawInput);
       if (parsed.length === 0) {
-        onNotify("No se encontraron elementos validos en el archivo.");
+        onNotify(t("ie.emptyImport"));
         return;
       }
       onImportItems(parsed);
       setRawInput("");
-      onNotify(`Se importaron ${parsed.length} elementos cifrados en tu boveda.`);
+      onNotify(t("ie.importedToast", { count: parsed.length }));
     } catch {
-      onNotify("El contenido no coincide con el formato seleccionado.");
+      onNotify(t("ie.invalidFormat"));
     }
   };
 
   const handleExport = (exportFormat: "csv" | "encrypted_json") => {
     if (policies.disableExport) {
-      onNotify("La politica de tu organizacion prohibe exportar la boveda.");
+      onNotify(t("ie.exportBlockedDesc"));
       return;
     }
     if (!confirmPassword.trim()) {
-      onNotify("Confirma tu contraseña maestra antes de exportar.");
+      onNotify(t("ie.confirmRequired"));
       return;
     }
 
@@ -107,25 +108,23 @@ export const ImportExportView: React.FC<{
     a.click();
     URL.revokeObjectURL(url);
     setConfirmPassword("");
-    onNotify(`Exportacion generada: ${filename}`);
+    onNotify(t("ie.exportedToast", { file: filename }));
   };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <header>
-        <h1 className="text-title text-text">Importar y exportar</h1>
-        <p className="mt-1 text-caption">
-          Migra tus credenciales desde otros gestores; todo se cifra localmente antes de sincronizar.
-        </p>
+        <h1 className="text-title text-text">{t("ie.title")}</h1>
+        <p className="mt-1 text-caption">{t("ie.subtitle")}</p>
       </header>
 
-      <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
         <div className="flex items-center gap-2 font-medium text-text">
           <Upload className="h-4 w-4 text-accent" strokeWidth={1.5} />
-          Importar elementos
+          {t("ie.importTitle")}
         </div>
         <Select
-          label="Formato de origen"
+          label={t("ie.sourceFormat")}
           value={format}
           onChange={(e) => setFormat(e.target.value as ImportSourceFormat)}
           options={[
@@ -134,11 +133,11 @@ export const ImportExportView: React.FC<{
             { value: "onepassword_csv", label: "1Password (CSV)" },
             { value: "lastpass_csv", label: "LastPass (CSV)" },
             { value: "keepass_xml", label: "KeePass 2.x (XML)" },
-            { value: "generic_csv", label: "CSV generico" },
+            { value: "generic_csv", label: "CSV" },
           ]}
         />
         <Textarea
-          label="Pega el contenido exportado"
+          label={t("ie.pasteContent")}
           value={rawInput}
           onChange={(e) => setRawInput(e.target.value)}
           placeholder="name,url,username,password..."
@@ -146,35 +145,35 @@ export const ImportExportView: React.FC<{
         <div>
           <Button onClick={handleImport} disabled={!rawInput.trim()}>
             <Upload className="h-4 w-4" strokeWidth={1.5} />
-            Importar a la boveda
+            {t("ie.importBtn")}
           </Button>
         </div>
       </section>
 
-      <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
         <div className="flex items-center gap-2 font-medium text-text">
           <Download className="h-4 w-4 text-accent" strokeWidth={1.5} />
-          Exportar boveda
+          {t("ie.exportTitle")}
         </div>
         {policies.disableExport ? (
-          <Banner variant="warning" title="Restriccion corporativa">
-            Un administrador de tu organizacion ha deshabilitado la exportacion de credenciales.
+          <Banner variant="warning" title={t("ie.exportBlockedTitle")}>
+            {t("ie.exportBlockedDesc")}
           </Banner>
         ) : (
           <>
             <PasswordField
-              label="Confirma tu contraseña maestra para exportar"
+              label={t("ie.confirmMaster")}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
             />
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" onClick={() => handleExport("encrypted_json")}>
                 <Download className="h-4 w-4" strokeWidth={1.5} />
-                Exportar JSON
+                {t("ie.exportJson")}
               </Button>
               <Button variant="secondary" onClick={() => handleExport("csv")}>
                 <Download className="h-4 w-4" strokeWidth={1.5} />
-                Exportar CSV
+                {t("ie.exportCsv")}
               </Button>
             </div>
           </>
@@ -184,12 +183,10 @@ export const ImportExportView: React.FC<{
   );
 };
 
-// ---------------------------------------------------------------------------
-// Envios temporales cifrados (Sends)
-// ---------------------------------------------------------------------------
 export const SendsView: React.FC<{
+  locale: Locale;
   onCopy: (label: string, value: string) => void;
-}> = ({ onCopy }) => {
+}> = ({ locale, onCopy }) => {
   const [title, setTitle] = useState("");
   const [secretText, setSecretText] = useState("");
   const [maxAccess, setMaxAccess] = useState(3);
@@ -197,6 +194,7 @@ export const SendsView: React.FC<{
   const [sends, setSends] = useState<
     Array<{ id: string; title: string; url: string; expiresAt: string; maxAccess: number }>
   >([]);
+  const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,32 +211,30 @@ export const SendsView: React.FC<{
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <header>
-        <h1 className="text-title text-text">Envios temporales (Send)</h1>
-        <p className="mt-1 text-caption">
-          Comparte secretos efimeros con clave en el fragmento de la URL, caducidad y limite de accesos.
-        </p>
+        <h1 className="text-title text-text">{t("sends.title")}</h1>
+        <p className="mt-1 text-caption">{t("sends.subtitle")}</p>
       </header>
 
       <form
         onSubmit={handleCreate}
-        className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4"
+        className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4"
       >
         <Input
-          label="Titulo del envio"
+          label={t("sends.nameLabel")}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Credenciales de acceso temporal proveedor"
+          placeholder={t("sends.namePlaceholder")}
           required
         />
         <Textarea
-          label="Texto secreto"
+          label={t("sends.secretLabel")}
           value={secretText}
           onChange={(e) => setSecretText(e.target.value)}
           required
         />
         <div className="grid grid-cols-2 gap-3">
           <Input
-            label="Caducidad (horas)"
+            label={t("sends.expiryHours")}
             type="number"
             min={1}
             max={168}
@@ -246,7 +242,7 @@ export const SendsView: React.FC<{
             onChange={(e) => setHours(Number(e.target.value) || 24)}
           />
           <Input
-            label="Accesos maximos"
+            label={t("sends.maxAccess")}
             type="number"
             min={1}
             max={100}
@@ -257,22 +253,22 @@ export const SendsView: React.FC<{
         <div>
           <Button type="submit">
             <Link2 className="h-4 w-4" strokeWidth={1.5} />
-            Crear enlace temporal
+            {t("sends.createBtn")}
           </Button>
         </div>
       </form>
 
       {sends.length > 0 && (
-        <div className="rounded-panel border border-border bg-surface divide-y divide-border">
+        <div className="rounded-panel border border-border bg-surface shadow-panel divide-y divide-border">
           {sends.map((s) => (
             <div key={s.id} className="flex items-center justify-between gap-3 p-4 text-[13px]">
               <div className="min-w-0">
                 <div className="font-medium text-text">{s.title}</div>
                 <div className="truncate text-caption text-secret">{s.url}</div>
               </div>
-              <Button size="compact" variant="secondary" onClick={() => onCopy("Enlace Send", s.url)}>
+              <Button size="compact" variant="secondary" onClick={() => onCopy("Send", s.url)}>
                 <Copy className="h-4 w-4" strokeWidth={1.5} />
-                Copiar
+                {t("common.copy")}
               </Button>
             </div>
           ))}
@@ -282,33 +278,31 @@ export const SendsView: React.FC<{
   );
 };
 
-// ---------------------------------------------------------------------------
-// Organizaciones y acceso de emergencia
-// ---------------------------------------------------------------------------
 export const OrganizationsView: React.FC<{
+  locale: Locale;
   onNotify: (msg: string) => void;
-}> = ({ onNotify }) => {
+}> = ({ locale, onNotify }) => {
   const [orgName, setOrgName] = useState("");
   const [orgs, setOrgs] = useState([
-    { id: "org-demo-1", name: "Klaveo Operaciones SL", role: "Propietario", collections: 4 },
+    { id: "org-demo-1", name: "Klaveo Operations SL", collections: 4 },
   ]);
   const [emergencyEmail, setEmergencyEmail] = useState("");
-  const [contacts, setContacts] = useState<Array<{ email: string; waitDays: number; status: string }>>([]);
+  const [contacts, setContacts] = useState<Array<{ email: string; waitDays: number }>>([]);
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <header>
-        <h1 className="text-title text-text">Organizaciones y continuidad</h1>
-        <p className="mt-1 text-caption">
-          Comparte colecciones cifradas con clave asimetrica RSA-OAEP y configura contactos de emergencia.
-        </p>
+        <h1 className="text-title text-text">{t("orgs.title")}</h1>
+        <p className="mt-1 text-caption">{t("orgs.subtitle")}</p>
       </header>
 
-      <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-2 font-medium text-text">
             <Building2 className="h-4 w-4 text-accent" strokeWidth={1.5} />
-            Tus organizaciones
+            {t("orgs.yourOrgs")}
           </span>
           <a
             href="http://localhost:5174"
@@ -316,18 +310,18 @@ export const OrganizationsView: React.FC<{
             rel="noopener noreferrer"
             className="text-[13px] text-accent hover:underline"
           >
-            Abrir consola de administracion
+            {t("orgs.openAdmin")}
           </a>
         </div>
 
-        <div className="divide-y divide-border rounded-control border border-border bg-bg">
+        <div className="divide-y divide-border rounded-card border border-border bg-bg">
           {orgs.map((o) => (
             <div key={o.id} className="flex items-center justify-between px-4 py-3 text-[13px]">
               <div>
                 <div className="font-medium text-text">{o.name}</div>
-                <div className="text-caption">{o.collections} colecciones compartidas</div>
+                <div className="text-caption">{t("orgs.sharedCollections", { count: o.collections })}</div>
               </div>
-              <Badge variant="primary">{o.role}</Badge>
+              <Badge variant="primary">{t("admin.roleOwner")}</Badge>
             </div>
           ))}
         </div>
@@ -335,7 +329,7 @@ export const OrganizationsView: React.FC<{
         <div className="flex gap-2">
           <div className="flex-1">
             <Input
-              placeholder="Nombre de nueva organizacion"
+              placeholder={t("orgs.newOrgPlaceholder")}
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
             />
@@ -345,30 +339,28 @@ export const OrganizationsView: React.FC<{
               if (!orgName.trim()) return;
               setOrgs((prev) => [
                 ...prev,
-                { id: crypto.randomUUID(), name: orgName.trim(), role: "Propietario", collections: 1 },
+                { id: crypto.randomUUID(), name: orgName.trim(), collections: 1 },
               ]);
               setOrgName("");
-              onNotify("Organizacion creada con clave simetrica generada en cliente.");
+              onNotify(t("orgs.createdToast"));
             }}
           >
-            Crear
+            {t("common.create")}
           </Button>
         </div>
       </section>
 
-      <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
         <div className="inline-flex items-center gap-2 font-medium text-text">
           <UserCheck className="h-4 w-4 text-accent" strokeWidth={1.5} />
-          Acceso de emergencia
+          {t("orgs.emergencyTitle")}
         </div>
-        <p className="text-caption">
-          Designa una persona de confianza que pueda solicitar acceso tras un plazo de espera configurable.
-        </p>
+        <p className="text-caption">{t("orgs.emergencyDesc")}</p>
         <div className="flex gap-2">
           <div className="flex-1">
             <Input
               type="email"
-              placeholder="contacto.confianza@empresa.es"
+              placeholder={t("orgs.emergencyPlaceholder")}
               value={emergencyEmail}
               onChange={(e) => setEmergencyEmail(e.target.value)}
             />
@@ -377,26 +369,23 @@ export const OrganizationsView: React.FC<{
             variant="secondary"
             onClick={() => {
               if (!emergencyEmail.trim()) return;
-              setContacts((prev) => [
-                ...prev,
-                { email: emergencyEmail.trim(), waitDays: 7, status: "Invitado" },
-              ]);
+              setContacts((prev) => [...prev, { email: emergencyEmail.trim(), waitDays: 7 }]);
               setEmergencyEmail("");
-              onNotify("Invitacion de acceso de emergencia registrada.");
+              onNotify(t("orgs.contactAddedToast"));
             }}
           >
-            Anadir contacto
+            {t("orgs.addContact")}
           </Button>
         </div>
         {contacts.map((c, i) => (
           <div
             key={i}
-            className="flex items-center justify-between rounded-control border border-border bg-bg px-3.5 py-2.5 text-[13px]"
+            className="flex items-center justify-between rounded-card border border-border bg-bg px-3.5 py-2.5 text-[13px]"
           >
             <span>
-              {c.email} <span className="text-caption">({c.waitDays} dias de espera)</span>
+              {c.email} <span className="text-caption">({t("orgs.waitDays", { days: c.waitDays })})</span>
             </span>
-            <Badge variant="info">{c.status}</Badge>
+            <Badge variant="info">{t("admin.statusInvited")}</Badge>
           </div>
         ))}
       </section>
@@ -404,9 +393,6 @@ export const OrganizationsView: React.FC<{
   );
 };
 
-// ---------------------------------------------------------------------------
-// Ajustes de cuenta: tema, idioma, bloqueo automatico, 2FA, KDF y dispositivos
-// ---------------------------------------------------------------------------
 export const SettingsView: React.FC<{
   email: string;
   theme: ThemeMode;
@@ -427,94 +413,87 @@ export const SettingsView: React.FC<{
   onNotify,
 }) => {
   const [totpEnabled, setTotpEnabled] = useState(false);
+  const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
       <header>
-        <h1 className="text-title text-text">Ajustes de cuenta</h1>
+        <h1 className="text-title text-text">{t("settings.title")}</h1>
         <p className="mt-1 text-caption">{email}</p>
       </header>
 
-      <section className="rounded-panel border border-border bg-surface p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Select
-          label="Tema de interfaz"
-          value={theme}
-          onChange={(e) => onThemeChange(e.target.value as ThemeMode)}
-          options={[
-            { value: "dark", label: "Oscuro (por defecto)" },
-            { value: "light", label: "Claro" },
-            { value: "system", label: "Seguir sistema" },
-          ]}
-        />
-        <Select
-          label="Idioma"
-          value={locale}
-          onChange={(e) => onLocaleChange(e.target.value as Locale)}
-          options={[
-            { value: "es", label: "Español" },
-            { value: "ca", label: "Català" },
-            { value: "en", label: "English" },
-          ]}
-        />
-        <Select
-          label="Bloqueo por inactividad"
-          value={String(autoLockMinutes)}
-          onChange={(e) => onAutoLockChange(Number(e.target.value))}
-          options={[
-            { value: "1", label: "1 minuto" },
-            { value: "5", label: "5 minutos" },
-            { value: "15", label: "15 minutos" },
-            { value: "60", label: "1 hora" },
-          ]}
-        />
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="text-[13px] font-medium text-text">{t("settings.interfaceTheme")}</div>
+            <div className="text-caption">{t("common.switchTheme")}</div>
+          </div>
+          <ThemeToggle theme={theme} onChange={onThemeChange} locale={locale} />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
+          <div>
+            <div className="text-[13px] font-medium text-text">{t("settings.language")}</div>
+            <div className="text-caption">{t("common.switchLanguage")}</div>
+          </div>
+          <LocaleToggle locale={locale} onChange={onLocaleChange} />
+        </div>
+
+        <div className="border-t border-border pt-4 max-w-xs">
+          <Select
+            label={t("settings.autoLock")}
+            value={String(autoLockMinutes)}
+            onChange={(e) => onAutoLockChange(Number(e.target.value))}
+            options={[
+              { value: "1", label: t("settings.min1") },
+              { value: "5", label: t("settings.min5") },
+              { value: "15", label: t("settings.min15") },
+              { value: "60", label: t("settings.hour1") },
+            ]}
+          />
+        </div>
       </section>
 
-      <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-2 font-medium text-text">
               <ShieldCheck className="h-4 w-4 text-accent" strokeWidth={1.5} />
-              Autenticacion en dos pasos (2FA)
+              {t("settings.twoFactorTitle")}
             </div>
-            <p className="text-caption mt-0.5">
-              Compatible con aplicaciones TOTP (RFC 6238), llaves de seguridad WebAuthn y codigos de recuperacion.
-            </p>
+            <p className="text-caption mt-0.5">{t("settings.twoFactorDesc")}</p>
           </div>
           <Button
             size="compact"
             variant={totpEnabled ? "secondary" : "primary"}
             onClick={() => {
               setTotpEnabled((v) => !v);
-              onNotify(
-                totpEnabled
-                  ? "2FA TOTP desactivado."
-                  : "2FA TOTP activado y codigos de recuperacion generados.",
-              );
+              onNotify(totpEnabled ? t("settings.2faDisabledToast") : t("settings.2faEnabledToast"));
             }}
           >
-            {totpEnabled ? "Desactivar 2FA" : "Activar 2FA"}
+            {totpEnabled ? t("settings.disable2fa") : t("settings.enable2fa")}
           </Button>
         </div>
 
         <div className="border-t border-border pt-4">
-          <div className="text-[13px] font-medium text-text">Parametros KDF Argon2id</div>
+          <div className="text-[13px] font-medium text-text">{t("settings.kdfTitle")}</div>
           <p className="text-caption mt-1 text-secret">
-            Argon2id · 64 MiB memoria · 3 iteraciones · paralelismo 4 · AES-256-GCM + RSA-OAEP 4096
+            Argon2id · 64 MiB · 3 iter · p=4 · AES-256-GCM + RSA-OAEP 4096
           </p>
         </div>
       </section>
 
-      <section className="rounded-panel border border-border bg-surface p-5 flex flex-col gap-3">
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-3">
         <div className="inline-flex items-center gap-2 font-medium text-text">
           <Laptop className="h-4 w-4 text-accent" strokeWidth={1.5} />
-          Dispositivos activos
+          {t("settings.devicesTitle")}
         </div>
-        <div className="flex items-center justify-between rounded-control border border-border bg-bg px-3.5 py-2.5 text-[13px]">
+        <div className="flex items-center justify-between rounded-card border border-border bg-bg px-3.5 py-2.5 text-[13px]">
           <div>
-            <div className="font-medium text-text">Este navegador</div>
-            <div className="text-caption">Sesion activa · Ultimo acceso ahora</div>
+            <div className="font-medium text-text">{t("settings.thisBrowser")}</div>
+            <div className="text-caption">{t("settings.activeSessionNow")}</div>
           </div>
-          <Badge variant="primary">Actual</Badge>
+          <Badge variant="primary">{t("settings.currentDevice")}</Badge>
         </div>
       </section>
     </div>

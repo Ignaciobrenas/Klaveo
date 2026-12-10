@@ -1,4 +1,4 @@
-// Aplicacion principal del cliente web Klaveo: barra lateral colapsable, atajos globales, auto-bloqueo y portapapeles
+// Aplicacion principal del cliente web Klaveo con temas oscuro/claro, i18n completo es/en y atajos globales
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -14,16 +14,17 @@ import {
   Settings,
   Shield,
 } from "lucide-react";
-import { detectBrowserLocale, type Locale, translate } from "@klaveo/shared";
+import { translate } from "@klaveo/shared";
 import {
-  applyTheme,
   Badge,
   type CommandAction,
   CommandPalette,
   KlaveoLogo,
-  loadStoredTheme,
-  type ThemeMode,
+  LocaleToggle,
+  ThemeToggle,
   ToastProvider,
+  useLocale,
+  useTheme,
   useToast,
 } from "@klaveo/ui";
 import { AuthScreens } from "./components/AuthScreens.js";
@@ -57,7 +58,15 @@ const CLIPBOARD_CLEAR_SECONDS = 30;
 
 function KlaveoWebAppInner() {
   const { pushToast } = useToast();
+  const { theme, setTheme } = useTheme();
+  const { locale, setLocale } = useLocale();
   const engineRef = useRef(new ClientVaultEngine("/api"));
+
+  const t = useCallback(
+    (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+      translate(locale, key, params),
+    [locale],
+  );
 
   const [authMode, setAuthMode] = useState<"login" | "register" | "unlock">(() =>
     loadEncryptedCache() ? "unlock" : "register",
@@ -74,28 +83,18 @@ function KlaveoWebAppInner() {
   const [section, setSection] = useState<NavSection>("vault");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-
-  const [theme, setTheme] = useState<ThemeMode>(() => loadStoredTheme());
-  const [locale, setLocale] = useState<Locale>(() =>
-    detectBrowserLocale(typeof navigator !== "undefined" ? navigator.language : "es"),
-  );
   const [autoLockMinutes, setAutoLockMinutes] = useState(15);
 
   const clipboardTimerRef = useRef<number | null>(null);
   const inactivityTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    applyTheme(theme);
-  }, [theme]);
-
   const handleLock = useCallback(() => {
     engineRef.current.lock();
     setUnlocked(false);
     setAuthMode("unlock");
-    pushToast({ message: "Boveda bloqueada. Las claves se han borrado de la memoria." });
-  }, [pushToast]);
+    pushToast({ message: t("auth.vaultLockedToast") });
+  }, [pushToast, t]);
 
-  // Bloqueo automatico por inactividad
   useEffect(() => {
     if (!unlocked || autoLockMinutes <= 0) return;
     const resetTimer = () => {
@@ -114,23 +113,21 @@ function KlaveoWebAppInner() {
     };
   }, [unlocked, autoLockMinutes, handleLock]);
 
-  // Copia al portapapeles con borrado automatico tras 30 s
   const copySecret = useCallback(
     (label: string, value: string) => {
       if (!value) return;
       void navigator.clipboard?.writeText(value);
       pushToast({
-        message: `${label} copiado. Se borrara del portapapeles en ${CLIPBOARD_CLEAR_SECONDS} s.`,
+        message: t("vault.copiedClipboard", { label, seconds: CLIPBOARD_CLEAR_SECONDS }),
       });
       if (clipboardTimerRef.current) window.clearTimeout(clipboardTimerRef.current);
       clipboardTimerRef.current = window.setTimeout(() => {
         void navigator.clipboard?.writeText("").catch(() => undefined);
       }, CLIPBOARD_CLEAR_SECONDS * 1000);
     },
-    [pushToast],
+    [pushToast, t],
   );
 
-  // Atajos de teclado globales: Ctrl+K, Ctrl+Shift+U, Ctrl+Shift+P, Ctrl+L
   useEffect(() => {
     if (!unlocked) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -145,19 +142,19 @@ function KlaveoWebAppInner() {
         const current = ciphers.find((c) => c.id === selectedId);
         if (current?.data.login?.username) {
           e.preventDefault();
-          copySecret("Usuario", current.data.login.username);
+          copySecret(t("vault.username"), current.data.login.username);
         }
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
         const current = ciphers.find((c) => c.id === selectedId);
         if (current?.data.login?.password) {
           e.preventDefault();
-          copySecret("Contraseña", current.data.login.password);
+          copySecret(t("vault.password"), current.data.login.password);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [unlocked, ciphers, selectedId, handleLock, copySecret]);
+  }, [unlocked, ciphers, selectedId, handleLock, copySecret, t]);
 
   const persist = useCallback(
     async (nextFolders: VaultFolder[], nextCiphers: VaultCipher[]) => {
@@ -184,9 +181,9 @@ function KlaveoWebAppInner() {
       setSelectedId(res.ciphers[0]?.id ?? null);
       setLastAuthHash(loadEncryptedCache()?.authHashCheck ?? "");
       setUnlocked(true);
-      pushToast({ message: "Boveda creada y cifrada con AES-256-GCM." });
+      pushToast({ message: t("auth.vaultCreatedToast") });
     } catch (err) {
-      setAuthError((err as Error).message || "No se pudo crear la cuenta.");
+      setAuthError((err as Error).message || t("auth.wrongPassword"));
     } finally {
       setAuthLoading(false);
     }
@@ -216,9 +213,9 @@ function KlaveoWebAppInner() {
       const apiErr = err as { code?: string; message?: string };
       if (apiErr.code === "AUTH_2FA_REQUIRED") {
         setRequires2fa(true);
-        setAuthError("Introduce el codigo de verificacion en dos pasos.");
+        setAuthError(t("auth.twoFactorPrompt"));
       } else {
-        setAuthError(apiErr.message || "Error al desbloquear la boveda.");
+        setAuthError(apiErr.message || t("auth.wrongPassword"));
       }
     } finally {
       setAuthLoading(false);
@@ -238,20 +235,20 @@ function KlaveoWebAppInner() {
     const base: CommandAction[] = [
       {
         id: "cmd-lock",
-        label: "Bloquear boveda ahora",
+        label: t("vault.lockNow"),
         shortcut: "Ctrl+L",
         icon: <Lock className="h-4 w-4" strokeWidth={1.5} />,
         onSelect: handleLock,
       },
       {
         id: "cmd-gen",
-        label: "Abrir generador de contraseñas",
+        label: t("gen.title"),
         icon: <RefreshCw className="h-4 w-4" strokeWidth={1.5} />,
         onSelect: () => setSection("generator"),
       },
       {
         id: "cmd-health",
-        label: "Ver informe de salud",
+        label: t("health.title"),
         icon: <Activity className="h-4 w-4" strokeWidth={1.5} />,
         onSelect: () => setSection("health"),
       },
@@ -271,7 +268,7 @@ function KlaveoWebAppInner() {
       }));
 
     return [...base, ...itemActions];
-  }, [ciphers, handleLock]);
+  }, [ciphers, handleLock, t]);
 
   if (!unlocked) {
     const cached = loadEncryptedCache();
@@ -279,10 +276,13 @@ function KlaveoWebAppInner() {
       <AuthScreens
         mode={authMode}
         locale={locale}
+        theme={theme}
         lockedEmail={engineRef.current.currentUser?.email ?? cached?.email}
         loading={authLoading}
         error={authError}
         requires2fa={requires2fa}
+        onLocaleChange={setLocale}
+        onThemeChange={setTheme}
         onSwitchMode={(m) => {
           setAuthMode(m);
           setAuthError(null);
@@ -295,23 +295,26 @@ function KlaveoWebAppInner() {
     );
   }
 
-  const navItems: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }> = [
-    { id: "vault", label: translate(locale, "nav.vault"), icon: Shield },
-    { id: "generator", label: translate(locale, "nav.generator"), icon: RefreshCw },
-    { id: "health", label: translate(locale, "nav.health"), icon: Activity },
-    { id: "sends", label: translate(locale, "nav.sends"), icon: Link2 },
-    { id: "import_export", label: translate(locale, "nav.importExport"), icon: ArrowLeftRight },
-    { id: "organizations", label: translate(locale, "nav.organizations"), icon: Building2 },
-    { id: "settings", label: translate(locale, "nav.settings"), icon: Settings },
+  const navItems: Array<{
+    id: NavSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  }> = [
+    { id: "vault", label: t("nav.vault"), icon: Shield },
+    { id: "generator", label: t("nav.generator"), icon: RefreshCw },
+    { id: "health", label: t("nav.health"), icon: Activity },
+    { id: "sends", label: t("nav.sends"), icon: Link2 },
+    { id: "import_export", label: t("nav.importExport"), icon: ArrowLeftRight },
+    { id: "organizations", label: t("nav.organizations"), icon: Building2 },
+    { id: "settings", label: t("nav.settings"), icon: Settings },
   ];
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-bg text-text">
-      {/* Barra lateral fija 240 px colapsable a 56 px */}
       <nav
-        aria-label="Navegacion principal"
+        aria-label={t("nav.vault")}
         className={`flex shrink-0 flex-col border-r border-border bg-surface transition-all duration-150 ${
-          sidebarCollapsed ? "w-[56px]" : "w-[240px]"
+          sidebarCollapsed ? "w-[60px]" : "w-[248px]"
         }`}
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-3">
@@ -319,7 +322,7 @@ function KlaveoWebAppInner() {
           <button
             type="button"
             onClick={() => setSidebarCollapsed((v) => !v)}
-            aria-label={sidebarCollapsed ? "Expandir barra lateral" : "Colapsar barra lateral"}
+            aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
             className="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
           >
             {sidebarCollapsed ? (
@@ -330,7 +333,7 @@ function KlaveoWebAppInner() {
           </button>
         </div>
 
-        <div className="flex flex-1 flex-col gap-1 p-2">
+        <div className="flex flex-1 flex-col gap-1 p-2.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -353,34 +356,41 @@ function KlaveoWebAppInner() {
           })}
         </div>
 
-        <div className="border-t border-border p-2 flex flex-col gap-1">
-          {!sidebarCollapsed && engineRef.current.offlineMode && (
-            <div className="px-2 pb-1">
-              <Badge variant="info">Cifrado local</Badge>
+        <div className="border-t border-border p-2.5 flex flex-col gap-2">
+          {!sidebarCollapsed && (
+            <div className="flex items-center justify-between gap-1.5 px-0.5">
+              <LocaleToggle locale={locale} onChange={setLocale} />
+              <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
             </div>
           )}
-          <button
-            type="button"
-            onClick={handleLock}
-            title={translate(locale, "vault.lock")}
-            className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-text cursor-pointer"
-          >
-            <Lock className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            {!sidebarCollapsed && <span>{translate(locale, "vault.lock")}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            title={translate(locale, "auth.signOut")}
-            className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-danger cursor-pointer"
-          >
-            <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            {!sidebarCollapsed && <span>{translate(locale, "auth.signOut")}</span>}
-          </button>
+          {!sidebarCollapsed && engineRef.current.offlineMode && (
+            <div className="px-1">
+              <Badge variant="info">{t("common.localEncrypted")}</Badge>
+            </div>
+          )}
+          <div className="flex flex-col gap-0.5">
+            <button
+              type="button"
+              onClick={handleLock}
+              title={t("vault.lock")}
+              className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-text cursor-pointer"
+            >
+              <Lock className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              {!sidebarCollapsed && <span>{t("vault.lock")}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title={t("auth.signOut")}
+              className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-danger cursor-pointer"
+            >
+              <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              {!sidebarCollapsed && <span>{t("auth.signOut")}</span>}
+            </button>
+          </div>
         </div>
       </nav>
 
-      {/* Area de contenido principal */}
       <main className="flex-1 overflow-y-auto">
         {section === "vault" && (
           <VaultWorkspace
@@ -395,7 +405,7 @@ function KlaveoWebAppInner() {
               const next = [...folders, { id: crypto.randomUUID(), name }];
               setFolders(next);
               void persist(next, ciphers);
-              pushToast({ message: `Carpeta "${name}" creada.` });
+              pushToast({ message: t("vault.folderCreatedToast", { name }) });
             }}
             onSaveCipher={(updated) => {
               const exists = ciphers.some((c) => c.id === updated.id);
@@ -405,7 +415,7 @@ function KlaveoWebAppInner() {
               setCiphers(next);
               setSelectedId(updated.id);
               void persist(folders, next);
-              pushToast({ message: "Cambios guardados y cifrados." });
+              pushToast({ message: t("vault.savedToast") });
             }}
             onTrashCipher={(id) => {
               const prevCiphers = ciphers;
@@ -415,8 +425,8 @@ function KlaveoWebAppInner() {
               setCiphers(next);
               void persist(folders, next);
               pushToast({
-                message: "Elemento movido a la papelera.",
-                undoLabel: "Deshacer",
+                message: t("vault.trashedToast"),
+                undoLabel: t("common.undo"),
                 onUndo: () => {
                   setCiphers(prevCiphers);
                   void persist(folders, prevCiphers);
@@ -427,22 +437,23 @@ function KlaveoWebAppInner() {
               const next = ciphers.map((c) => (c.id === id ? { ...c, deletedAt: null } : c));
               setCiphers(next);
               void persist(folders, next);
-              pushToast({ message: "Elemento restaurado." });
+              pushToast({ message: t("vault.restoredToast") });
             }}
             onDeletePermanent={(id) => {
               const next = ciphers.filter((c) => c.id !== id);
               setCiphers(next);
               setSelectedId(null);
               void persist(folders, next);
-              pushToast({ message: "Elemento eliminado definitivamente." });
+              pushToast({ message: t("vault.deletedToast") });
             }}
           />
         )}
 
-        {section === "generator" && <GeneratorView onCopy={copySecret} />}
+        {section === "generator" && <GeneratorView locale={locale} onCopy={copySecret} />}
 
         {section === "health" && (
           <HealthReportView
+            locale={locale}
             ciphers={ciphers}
             onOpenCipher={(id) => {
               setSelectedId(id);
@@ -451,10 +462,11 @@ function KlaveoWebAppInner() {
           />
         )}
 
-        {section === "sends" && <SendsView onCopy={copySecret} />}
+        {section === "sends" && <SendsView locale={locale} onCopy={copySecret} />}
 
         {section === "import_export" && (
           <ImportExportView
+            locale={locale}
             ciphers={ciphers}
             folders={folders}
             policies={engineRef.current.policies}
@@ -495,7 +507,7 @@ function KlaveoWebAppInner() {
         )}
 
         {section === "organizations" && (
-          <OrganizationsView onNotify={(msg) => pushToast({ message: msg })} />
+          <OrganizationsView locale={locale} onNotify={(msg) => pushToast({ message: msg })} />
         )}
 
         {section === "settings" && (
@@ -516,6 +528,7 @@ function KlaveoWebAppInner() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         actions={paletteActions}
+        placeholder={t("vault.palettePlaceholder")}
       />
     </div>
   );

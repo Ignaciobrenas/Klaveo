@@ -1,4 +1,4 @@
-// Boveda principal en tres columnas: filtros y carpetas, lista buscable y detalle/edicion con TOTP en vivo
+// Boveda principal en tres columnas con bordes redondeados, temas claro/oscuro e i18n completo (es/en)
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Clock,
@@ -79,6 +79,9 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   const [newFolderName, setNewFolderName] = useState("");
   const [totpState, setTotpState] = useState<{ code: string; remaining: number } | null>(null);
 
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
+
   const filteredCiphers = useMemo(() => {
     const q = query.trim().toLowerCase();
     return ciphers
@@ -101,18 +104,14 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         );
       })
       .sort((a, b) => {
-        if (filter === "recent") {
-          return b.updatedAt.localeCompare(a.updatedAt);
-        }
+        if (filter === "recent") return b.updatedAt.localeCompare(a.updatedAt);
         if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
         return a.data.name.localeCompare(b.data.name);
       });
   }, [ciphers, filter, query]);
 
-  const activeCipher =
-    ciphers.find((c) => c.id === selectedId) ?? filteredCiphers[0] ?? null;
+  const activeCipher = ciphers.find((c) => c.id === selectedId) ?? filteredCiphers[0] ?? null;
 
-  // Actualizacion cada segundo del codigo TOTP del elemento seleccionado
   useEffect(() => {
     const secret = activeCipher?.data.login?.totpSecret;
     if (!secret) {
@@ -123,9 +122,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
     const refresh = async () => {
       try {
         const res = await generateTotp({ secret });
-        if (mounted) {
-          setTotpState({ code: res.code, remaining: res.remainingSeconds });
-        }
+        if (mounted) setTotpState({ code: res.code, remaining: res.remainingSeconds });
       } catch {
         if (mounted) setTotpState(null);
       }
@@ -159,14 +156,14 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   };
 
   return (
-    <div className="grid h-full grid-cols-1 lg:grid-cols-[210px_300px_1fr] overflow-hidden">
+    <div className="grid h-full grid-cols-1 lg:grid-cols-[216px_310px_1fr] overflow-hidden">
       {/* Columna 1: Filtros y carpetas */}
       <aside className="flex flex-col border-b lg:border-b-0 lg:border-r border-border bg-surface p-3 overflow-y-auto">
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           {[
-            { key: "all" as const, label: translate(locale, "vault.all"), icon: KeyRound },
-            { key: "favorites" as const, label: translate(locale, "vault.favorites"), icon: Star },
-            { key: "recent" as const, label: translate(locale, "vault.recent"), icon: Clock },
+            { key: "all" as const, label: t("vault.all"), icon: KeyRound },
+            { key: "favorites" as const, label: t("vault.favorites"), icon: Star },
+            { key: "recent" as const, label: t("vault.recent"), icon: Clock },
           ].map((item) => {
             const Icon = item.icon;
             const active = filter === item.key;
@@ -175,7 +172,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => setFilter(item.key)}
-                className={`flex h-8 items-center gap-2.5 rounded-control px-2.5 text-[13px] cursor-pointer ${
+                className={`flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active ? "bg-raised text-text font-medium" : "text-muted hover:bg-raised/60 hover:text-text"
                 }`}
               >
@@ -186,21 +183,19 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
           })}
         </div>
 
-        <div className="mt-5 flex items-center justify-between px-2.5">
-          <span className="text-[12px] font-medium text-muted">
-            {translate(locale, "vault.folders")}
-          </span>
+        <div className="mt-5 flex items-center justify-between px-3">
+          <span className="text-[12px] font-medium text-muted">{t("vault.folders")}</span>
           <button
             type="button"
             onClick={() => setFolderDialogOpen(true)}
-            aria-label="Nueva carpeta"
-            className="flex h-6 w-6 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+            aria-label={t("vault.newFolder")}
+            className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
           >
             <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.5} />
           </button>
         </div>
 
-        <div className="mt-1 flex flex-col gap-0.5">
+        <div className="mt-1 flex flex-col gap-1">
           {folders.map((folder) => {
             const key: FilterKey = `folder:${folder.id}`;
             const active = filter === key;
@@ -209,7 +204,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                 key={folder.id}
                 type="button"
                 onClick={() => setFilter(key)}
-                className={`flex h-8 items-center gap-2.5 rounded-control px-2.5 text-[13px] cursor-pointer ${
+                className={`flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active ? "bg-raised text-text font-medium" : "text-muted hover:bg-raised/60 hover:text-text"
                 }`}
               >
@@ -224,14 +219,14 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setFilter("trash")}
-            className={`flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-[13px] cursor-pointer ${
+            className={`flex h-9 w-full items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
               filter === "trash"
                 ? "bg-raised text-text font-medium"
                 : "text-muted hover:bg-raised/60 hover:text-text"
             }`}
           >
             <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-            <span>{translate(locale, "vault.trash")}</span>
+            <span>{t("vault.trash")}</span>
           </button>
         </div>
       </aside>
@@ -241,38 +236,38 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         <div className="flex items-center gap-2 border-b border-border p-3">
           <div className="relative flex-1">
             <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
               strokeWidth={1.5}
             />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={translate(locale, "vault.searchPlaceholder")}
-              className="h-8 w-full rounded-control border border-border bg-surface pl-8 pr-2 text-[13px] text-text placeholder:text-muted focus:border-accent"
+              placeholder={t("vault.searchPlaceholder")}
+              className="h-9 w-full rounded-control border border-border bg-surface pl-9 pr-3 text-[13px] text-text placeholder:text-muted focus:border-accent"
             />
           </div>
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            title="Paleta de comandos (Ctrl+K)"
-            className="hidden sm:inline-flex h-8 items-center rounded-control border border-border bg-surface px-2 text-[11px] text-muted hover:text-text text-secret cursor-pointer"
+            title="Ctrl+K"
+            className="hidden sm:inline-flex h-9 items-center rounded-control border border-border bg-surface px-2.5 text-[11px] text-muted hover:text-text text-secret cursor-pointer"
           >
             Ctrl+K
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-border">
+        <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-1">
           {filteredCiphers.length === 0 ? (
-            <div className="p-4">
+            <div className="p-2">
               <EmptyState
                 icon={<KeyRound className="h-5 w-5" strokeWidth={1.5} />}
-                title="Sin elementos"
-                description={translate(locale, "vault.emptyFolder")}
+                title={t("vault.emptyTitle")}
+                description={t("vault.emptyFolder")}
                 action={
                   <Button size="compact" onClick={openNewCipher}>
                     <Plus className="h-4 w-4" strokeWidth={1.5} />
-                    {translate(locale, "vault.newItem")}
+                    {t("vault.newItem")}
                   </Button>
                 }
               />
@@ -285,11 +280,13 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectId(item.id)}
-                  className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors cursor-pointer ${
-                    selected ? "bg-raised" : "hover:bg-surface"
+                  className={`flex w-full items-center gap-3 rounded-card border px-3 py-2.5 text-left transition-all duration-150 cursor-pointer ${
+                    selected
+                      ? "bg-raised border-accent/40 shadow-sm"
+                      : "border-transparent hover:bg-surface hover:border-border"
                   }`}
                 >
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-border bg-surface">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border bg-surface">
                     <CipherTypeIcon type={item.type} />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -308,7 +305,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       {item.data.login?.username ||
                         item.data.card?.brand ||
                         item.data.identity?.email ||
-                        "Nota segura"}
+                        t("vault.typeNote")}
                     </div>
                   </div>
                 </button>
@@ -320,7 +317,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         <div className="border-t border-border bg-surface p-3">
           <Button onClick={openNewCipher} className="w-full" size="compact">
             <Plus className="h-4 w-4" strokeWidth={1.5} />
-            {translate(locale, "vault.newItem")}
+            {t("vault.newItem")}
           </Button>
         </div>
       </section>
@@ -330,14 +327,14 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         {!activeCipher ? (
           <EmptyState
             icon={<KeyRound className="h-5 w-5" strokeWidth={1.5} />}
-            title="Selecciona un elemento"
-            description="Elige una credencial de la lista o pulsa Ctrl+K para buscar con el teclado."
+            title={t("vault.selectItemTitle")}
+            description={t("vault.selectItemDesc")}
           />
         ) : (
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-panel border border-border bg-surface p-6 shadow-panel">
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-panel border border-border bg-surface">
+                <div className="flex h-11 w-11 items-center justify-center rounded-card border border-border bg-raised">
                   <CipherTypeIcon type={activeCipher.type} />
                 </div>
                 <div>
@@ -345,10 +342,10 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                   <p className="text-caption">
                     {activeCipher.data.login?.uris[0]?.uri ||
                       (activeCipher.type === "card"
-                        ? "Tarjeta de pago"
+                        ? t("vault.typeCard")
                         : activeCipher.type === "identity"
-                          ? "Identidad"
-                          : "Nota segura")}
+                          ? t("vault.typeIdentity")
+                          : t("vault.typeNote"))}
                   </p>
                 </div>
               </div>
@@ -362,7 +359,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onClick={() => onRestoreCipher(activeCipher.id)}
                     >
                       <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
-                      {translate(locale, "vault.restore")}
+                      {t("vault.restore")}
                     </Button>
                     <Button
                       size="compact"
@@ -370,7 +367,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onClick={() => onDeletePermanent(activeCipher.id)}
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                      Eliminar
+                      {t("common.delete")}
                     </Button>
                   </>
                 ) : (
@@ -381,7 +378,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onClick={() => setEditingCipher(structuredClone(activeCipher))}
                     >
                       <Pencil className="h-4 w-4" strokeWidth={1.5} />
-                      Editar
+                      {t("common.edit")}
                     </Button>
                     <Button
                       size="compact"
@@ -389,37 +386,38 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onClick={() => onTrashCipher(activeCipher.id)}
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                      Papelera
+                      {t("vault.trash")}
                     </Button>
                   </>
                 )}
               </div>
             </header>
 
-            {/* Campos especificos de acceso */}
             {activeCipher.type === "login" && activeCipher.data.login && (
               <div className="flex flex-col gap-3">
                 {activeCipher.data.login.username && (
                   <SecretText
-                    label="Usuario"
+                    label={t("vault.username")}
                     value={activeCipher.data.login.username}
                     maskedByDefault={false}
                     allowReveal={false}
-                    onCopy={(v) => onCopySecret("Usuario", v)}
+                    locale={locale}
+                    onCopy={(v) => onCopySecret(t("vault.username"), v)}
                   />
                 )}
                 {activeCipher.data.login.password && (
                   <SecretText
-                    label="Contraseña"
+                    label={t("vault.password")}
                     value={activeCipher.data.login.password}
                     maskedByDefault
-                    onCopy={(v) => onCopySecret("Contraseña", v)}
+                    locale={locale}
+                    onCopy={(v) => onCopySecret(t("vault.password"), v)}
                   />
                 )}
                 {totpState && (
-                  <div className="flex items-center justify-between rounded-control border border-border bg-surface px-3.5 py-2.5">
+                  <div className="flex items-center justify-between rounded-card border border-border bg-bg px-4 py-3">
                     <div>
-                      <div className="text-caption">Codigo de verificacion (TOTP)</div>
+                      <div className="text-caption">{t("vault.totpLabel")}</div>
                       <div className="mt-0.5 flex items-baseline gap-2.5">
                         <span className="text-[20px] font-semibold tracking-widest text-accent text-secret">
                           {totpState.code.slice(0, 3)} {totpState.code.slice(3)}
@@ -432,17 +430,17 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                     <Button
                       size="compact"
                       variant="secondary"
-                      onClick={() => onCopySecret("Codigo TOTP", totpState.code)}
+                      onClick={() => onCopySecret("TOTP", totpState.code)}
                     >
                       <Copy className="h-4 w-4" strokeWidth={1.5} />
-                      Copiar
+                      {t("common.copy")}
                     </Button>
                   </div>
                 )}
 
                 {activeCipher.data.login.uris.length > 0 && (
-                  <div className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3.5">
-                    <div className="text-caption">Sitios web</div>
+                  <div className="flex flex-col gap-2 rounded-card border border-border bg-bg p-3.5">
+                    <div className="text-caption">{t("vault.websites")}</div>
                     {activeCipher.data.login.uris.map((u, idx) => (
                       <div key={idx} className="flex items-center justify-between gap-2 text-[13px]">
                         <span className="inline-flex items-center gap-2 truncate text-text">
@@ -455,7 +453,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-accent hover:underline shrink-0"
                         >
-                          Abrir
+                          {t("common.open")}
                           <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
                         </a>
                       </div>
@@ -465,84 +463,85 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Tarjeta de pago */}
             {activeCipher.type === "card" && activeCipher.data.card && (
               <div className="flex flex-col gap-3">
                 <SecretText
-                  label="Titular"
+                  label={t("vault.cardHolder")}
                   value={activeCipher.data.card.cardholderName}
                   maskedByDefault={false}
                   allowReveal={false}
-                  onCopy={(v) => onCopySecret("Titular", v)}
+                  locale={locale}
+                  onCopy={(v) => onCopySecret(t("vault.cardHolder"), v)}
                 />
                 <SecretText
-                  label="Numero de tarjeta"
+                  label={t("vault.cardNumber")}
                   value={activeCipher.data.card.number}
                   maskedByDefault
-                  onCopy={(v) => onCopySecret("Numero de tarjeta", v)}
+                  locale={locale}
+                  onCopy={(v) => onCopySecret(t("vault.cardNumber"), v)}
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <SecretText
-                    label="Caducidad"
+                    label={t("vault.cardExp")}
                     value={`${activeCipher.data.card.expMonth}/${activeCipher.data.card.expYear}`}
                     maskedByDefault={false}
                     allowReveal={false}
-                    onCopy={(v) => onCopySecret("Caducidad", v)}
+                    locale={locale}
+                    onCopy={(v) => onCopySecret(t("vault.cardExp"), v)}
                   />
                   <SecretText
-                    label="Codigo de seguridad"
+                    label={t("vault.cardCvv")}
                     value={activeCipher.data.card.code}
                     maskedByDefault
-                    onCopy={(v) => onCopySecret("Codigo CVV", v)}
+                    locale={locale}
+                    onCopy={(v) => onCopySecret(t("vault.cardCvv"), v)}
                   />
                 </div>
               </div>
             )}
 
-            {/* Identidad */}
             {activeCipher.type === "identity" && activeCipher.data.identity && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-panel border border-border bg-surface p-4 text-[13px]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-card border border-border bg-bg p-4 text-[13px]">
                 <div>
-                  <span className="text-caption">Nombre</span>
+                  <span className="text-caption">{t("vault.name")}</span>
                   <div>
                     {activeCipher.data.identity.firstName} {activeCipher.data.identity.lastName}
                   </div>
                 </div>
                 <div>
-                  <span className="text-caption">Empresa</span>
+                  <span className="text-caption">{t("vault.company")}</span>
                   <div>{activeCipher.data.identity.company || "-"}</div>
                 </div>
                 <div>
-                  <span className="text-caption">Correo</span>
+                  <span className="text-caption">{t("auth.email")}</span>
                   <div>{activeCipher.data.identity.email || "-"}</div>
                 </div>
                 <div>
-                  <span className="text-caption">Telefono</span>
+                  <span className="text-caption">{t("vault.phone")}</span>
                   <div>{activeCipher.data.identity.phone || "-"}</div>
                 </div>
               </div>
             )}
 
-            {/* Campos personalizados */}
             {activeCipher.data.customFields.length > 0 && (
               <div className="flex flex-col gap-2">
-                <div className="text-[13px] font-medium text-text">Campos personalizados</div>
+                <div className="text-[13px] font-medium text-text">{t("vault.customFields")}</div>
                 {activeCipher.data.customFields.map((field, idx) => (
                   <SecretText
                     key={idx}
                     label={field.name}
                     value={field.value}
                     maskedByDefault={field.type === "hidden"}
+                    locale={locale}
                     onCopy={(v) => onCopySecret(field.name, v)}
                   />
                 ))}
               </div>
             )}
 
-            {/* Notas */}
             {activeCipher.data.notes && (
-              <div className="rounded-panel border border-border bg-surface p-4">
-                <div className="text-caption mb-1.5">Notas</div>
+              <div className="rounded-card border border-border bg-bg p-4">
+                <div className="text-caption mb-1.5">{t("vault.notes")}</div>
                 <pre className="whitespace-pre-wrap font-sans text-[13px] text-text">
                   {activeCipher.data.notes}
                 </pre>
@@ -550,15 +549,17 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
             )}
 
             <footer className="text-caption pt-2 border-t border-border">
-              Actualizado el {new Date(activeCipher.updatedAt).toLocaleString("es-ES")} · Revision{" "}
-              {activeCipher.revision}
+              {t("vault.updatedAt", {
+                date: new Date(activeCipher.updatedAt).toLocaleString(locale === "en" ? "en-US" : "es-ES"),
+                rev: activeCipher.revision,
+              })}
             </footer>
           </div>
         )}
       </section>
 
-      {/* Dialogo de alta y edicion de elemento */}
       <CipherEditorDialog
+        locale={locale}
         cipher={editingCipher}
         folders={folders}
         onClose={() => setEditingCipher(null)}
@@ -572,12 +573,11 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         }}
       />
 
-      {/* Dialogo para crear carpeta */}
       <Dialog
         open={folderDialogOpen}
         onOpenChange={setFolderDialogOpen}
-        title="Nueva carpeta"
-        description="El nombre de la carpeta se cifra localmente con tu clave de usuario."
+        title={t("vault.newFolder")}
+        description={t("vault.newFolderDesc")}
       >
         <form
           onSubmit={(e) => {
@@ -591,17 +591,16 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
           className="flex flex-col gap-4"
         >
           <Input
-            label="Nombre de la carpeta"
+            label={t("vault.folderName")}
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
-            placeholder="Infraestructura"
             required
           />
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setFolderDialogOpen(false)}>
-              Cancelar
+              {t("common.cancel")}
             </Button>
-            <Button type="submit">Crear carpeta</Button>
+            <Button type="submit">{t("vault.createFolder")}</Button>
           </div>
         </form>
       </Dialog>
@@ -609,16 +608,16 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   );
 };
 
-// ---------------------------------------------------------------------------
-// Dialogo modal de edicion para acceso, tarjeta, identidad y nota segura
-// ---------------------------------------------------------------------------
 const CipherEditorDialog: React.FC<{
+  locale: Locale;
   cipher: VaultCipher | null;
   folders: VaultFolder[];
   onClose: () => void;
   onSave: (cipher: VaultCipher) => void;
-}> = ({ cipher, folders, onClose, onSave }) => {
+}> = ({ locale, cipher, folders, onClose, onSave }) => {
   const [draft, setDraft] = useState<VaultCipher | null>(cipher);
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
 
   useEffect(() => {
     setDraft(cipher);
@@ -642,13 +641,13 @@ const CipherEditorDialog: React.FC<{
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={draft.data.name ? `Editar ${draft.data.name}` : "Nuevo elemento"}
+      title={draft.data.name ? t("vault.editItem", { name: draft.data.name }) : t("vault.newItem")}
       maxWidthClass="max-w-xl"
     >
       <form onSubmit={handleSubmit} className="flex max-h-[75vh] flex-col gap-4 overflow-y-auto pr-1">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Select
-            label="Tipo de elemento"
+            label={t("vault.itemType")}
             value={draft.type}
             onChange={(e) => {
               const type = e.target.value as CipherType;
@@ -692,36 +691,35 @@ const CipherEditorDialog: React.FC<{
               });
             }}
             options={[
-              { value: "login", label: "Acceso" },
-              { value: "card", label: "Tarjeta" },
-              { value: "identity", label: "Identidad" },
-              { value: "note", label: "Nota segura" },
+              { value: "login", label: t("vault.typeLogin") },
+              { value: "card", label: t("vault.typeCard") },
+              { value: "identity", label: t("vault.typeIdentity") },
+              { value: "note", label: t("vault.typeNote") },
             ]}
           />
 
           <Select
-            label="Carpeta"
+            label={t("vault.folders")}
             value={draft.folderId ?? ""}
             onChange={(e) => setDraft({ ...draft, folderId: e.target.value || null })}
             options={[
-              { value: "", label: "Sin carpeta" },
+              { value: "", label: t("vault.noFolder") },
               ...folders.map((f) => ({ value: f.id, label: f.name })),
             ]}
           />
         </div>
 
         <Input
-          label="Nombre"
+          label={t("vault.name")}
           value={draft.data.name}
           onChange={(e) => updateData({ name: e.target.value })}
-          placeholder="GitHub, AWS, Tarjeta empresa..."
           required
         />
 
         {draft.type === "login" && (
           <>
             <Input
-              label="Usuario o correo"
+              label={t("vault.username")}
               value={draft.data.login?.username ?? ""}
               onChange={(e) =>
                 updateData({
@@ -735,7 +733,7 @@ const CipherEditorDialog: React.FC<{
               }
             />
             <PasswordField
-              label="Contraseña"
+              label={t("vault.password")}
               value={draft.data.login?.password ?? ""}
               showStrength
               onGenerate={() => {
@@ -767,7 +765,7 @@ const CipherEditorDialog: React.FC<{
               }
             />
             <Input
-              label="Sitio web principal"
+              label={t("vault.website")}
               value={draft.data.login?.uris[0]?.uri ?? ""}
               placeholder="https://github.com"
               onChange={(e) =>
@@ -782,7 +780,7 @@ const CipherEditorDialog: React.FC<{
               }
             />
             <Input
-              label="Clave secreta TOTP (opcional, Base32)"
+              label={t("vault.totpSecret")}
               value={draft.data.login?.totpSecret ?? ""}
               placeholder="JBSWY3DPEHPK3PXP"
               onChange={(e) =>
@@ -802,35 +800,35 @@ const CipherEditorDialog: React.FC<{
         {draft.type === "card" && draft.data.card && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="Titular"
+              label={t("vault.cardHolder")}
               value={draft.data.card.cardholderName}
               onChange={(e) =>
                 updateData({ card: { ...draft.data.card!, cardholderName: e.target.value } })
               }
             />
             <Input
-              label="Numero"
+              label={t("vault.cardNumber")}
               value={draft.data.card.number}
               onChange={(e) =>
                 updateData({ card: { ...draft.data.card!, number: e.target.value } })
               }
             />
             <Input
-              label="Mes caducidad (MM)"
+              label={t("vault.cardExpMonth")}
               value={draft.data.card.expMonth}
               onChange={(e) =>
                 updateData({ card: { ...draft.data.card!, expMonth: e.target.value } })
               }
             />
             <Input
-              label="Ano caducidad (AAAA)"
+              label={t("vault.cardExpYear")}
               value={draft.data.card.expYear}
               onChange={(e) =>
                 updateData({ card: { ...draft.data.card!, expYear: e.target.value } })
               }
             />
             <Input
-              label="CVV"
+              label={t("vault.cardCvv")}
               value={draft.data.card.code}
               onChange={(e) =>
                 updateData({ card: { ...draft.data.card!, code: e.target.value } })
@@ -842,28 +840,28 @@ const CipherEditorDialog: React.FC<{
         {draft.type === "identity" && draft.data.identity && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="Nombre"
+              label={t("vault.firstName")}
               value={draft.data.identity.firstName}
               onChange={(e) =>
                 updateData({ identity: { ...draft.data.identity!, firstName: e.target.value } })
               }
             />
             <Input
-              label="Apellidos"
+              label={t("vault.lastName")}
               value={draft.data.identity.lastName}
               onChange={(e) =>
                 updateData({ identity: { ...draft.data.identity!, lastName: e.target.value } })
               }
             />
             <Input
-              label="Empresa"
+              label={t("vault.company")}
               value={draft.data.identity.company}
               onChange={(e) =>
                 updateData({ identity: { ...draft.data.identity!, company: e.target.value } })
               }
             />
             <Input
-              label="Correo"
+              label={t("auth.email")}
               value={draft.data.identity.email}
               onChange={(e) =>
                 updateData({ identity: { ...draft.data.identity!, email: e.target.value } })
@@ -873,7 +871,7 @@ const CipherEditorDialog: React.FC<{
         )}
 
         <Textarea
-          label="Notas"
+          label={t("vault.notes")}
           value={draft.data.notes}
           onChange={(e) => updateData({ notes: e.target.value })}
         />
@@ -885,13 +883,13 @@ const CipherEditorDialog: React.FC<{
               checked={draft.favorite}
               onChange={(e) => setDraft({ ...draft, favorite: e.target.checked })}
             />
-            Marcar como favorito
+            {t("vault.markFavorite")}
           </label>
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={onClose}>
-              Cancelar
+              {t("common.cancel")}
             </Button>
-            <Button type="submit">Guardar cambios</Button>
+            <Button type="submit">{t("common.save")}</Button>
           </div>
         </div>
       </form>

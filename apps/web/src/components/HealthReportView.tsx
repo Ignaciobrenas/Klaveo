@@ -1,4 +1,4 @@
-// Informe de salud de la boveda: debiles, reutilizadas, expuestas (HIBP k-anonimato), sin 2FA y URLs inseguras
+// Informe de salud localizado (es/en) con tarjetas redondeadas y analisis k-anonimo HIBP
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, Globe, KeyRound, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
@@ -6,17 +6,21 @@ import {
   evaluatePasswordStrength,
   parseHibpRangeResponse,
 } from "@klaveo/crypto";
-import { isInsecureUrl } from "@klaveo/shared";
+import { isInsecureUrl, type Locale, translate } from "@klaveo/shared";
 import { Badge, Banner, Button } from "@klaveo/ui";
 import type { VaultCipher } from "../state/vaultStore.js";
 
 export const HealthReportView: React.FC<{
+  locale: Locale;
   ciphers: VaultCipher[];
   onOpenCipher: (id: string) => void;
-}> = ({ ciphers, onOpenCipher }) => {
+}> = ({ locale, ciphers, onOpenCipher }) => {
   const [hibpResults, setHibpResults] = useState<Record<string, number>>({});
   const [checkingHibp, setCheckingHibp] = useState(false);
   const [hibpStatus, setHibpStatus] = useState<string | null>(null);
+
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
 
   const activeLogins = useMemo(
     () => ciphers.filter((c) => !c.deletedAt && c.type === "login" && c.data.login),
@@ -26,7 +30,6 @@ export const HealthReportView: React.FC<{
   const analysis = useMemo(() => {
     const weak: VaultCipher[] = [];
     const passwordCounts = new Map<string, VaultCipher[]>();
-    const missingTotp: VaultCipher[] = [];
     const insecureUrls: VaultCipher[] = [];
 
     for (const c of activeLogins) {
@@ -38,9 +41,6 @@ export const HealthReportView: React.FC<{
         list.push(c);
         passwordCounts.set(pw, list);
       }
-      if (!c.data.login?.totpSecret) {
-        missingTotp.push(c);
-      }
       if (c.data.login?.uris.some((u) => isInsecureUrl(u.uri))) {
         insecureUrls.push(c);
       }
@@ -50,7 +50,7 @@ export const HealthReportView: React.FC<{
       .filter((list) => list.length > 1)
       .flat();
 
-    return { weak, reused, missingTotp, insecureUrls };
+    return { weak, reused, insecureUrls };
   }, [activeLogins]);
 
   const runHibpCheck = async () => {
@@ -69,9 +69,9 @@ export const HealthReportView: React.FC<{
         }
       }
       setHibpResults(next);
-      setHibpStatus("Comprobacion k-anonima completada. Solo se enviaron los 5 primeros caracteres SHA-1.");
+      setHibpStatus(t("health.hibpDone"));
     } catch {
-      setHibpStatus("No se pudo conectar con la API de HIBP en este entorno de red.");
+      setHibpStatus(t("health.hibpOffline"));
     } finally {
       setCheckingHibp(false);
     }
@@ -83,31 +83,29 @@ export const HealthReportView: React.FC<{
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-title text-text">Informe de salud de la boveda</h1>
-          <p className="mt-1 text-caption">
-            Analisis ejecutado integramente en tu navegador sobre {activeLogins.length} accesos activos.
-          </p>
+          <h1 className="text-title text-text">{t("health.title")}</h1>
+          <p className="mt-1 text-caption">{t("health.subtitle", { count: activeLogins.length })}</p>
         </div>
         <Button onClick={runHibpCheck} loading={checkingHibp} variant="secondary">
           <ShieldAlert className="h-4 w-4" strokeWidth={1.5} />
-          Comprobar brechas (HIBP)
+          {t("health.checkHibp")}
         </Button>
       </header>
 
       {hibpStatus && <Banner variant="info">{hibpStatus}</Banner>}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {[
-          { label: "Contraseñas debiles", count: analysis.weak.length, icon: AlertTriangle, danger: analysis.weak.length > 0 },
-          { label: "Reutilizadas", count: analysis.reused.length, icon: KeyRound, danger: analysis.reused.length > 0 },
-          { label: "Expuestas en brechas", count: exposedItems.length, icon: ShieldAlert, danger: exposedItems.length > 0 },
-          { label: "URLs HTTP inseguras", count: analysis.insecureUrls.length, icon: Globe, danger: analysis.insecureUrls.length > 0 },
+          { label: t("health.weak"), count: analysis.weak.length, icon: AlertTriangle, danger: analysis.weak.length > 0 },
+          { label: t("health.reused"), count: analysis.reused.length, icon: KeyRound, danger: analysis.reused.length > 0 },
+          { label: t("health.exposed"), count: exposedItems.length, icon: ShieldAlert, danger: exposedItems.length > 0 },
+          { label: t("health.insecureUrls"), count: analysis.insecureUrls.length, icon: Globe, danger: analysis.insecureUrls.length > 0 },
         ].map((card) => {
           const Icon = card.icon;
           return (
             <div
               key={card.label}
-              className="rounded-panel border border-border bg-surface p-4 flex flex-col gap-2"
+              className="rounded-panel border border-border bg-surface p-4 shadow-panel flex flex-col gap-2"
             >
               <div className="flex items-center justify-between text-muted">
                 <span className="text-[12px]">{card.label}</span>
@@ -116,7 +114,7 @@ export const HealthReportView: React.FC<{
               <div className="flex items-baseline justify-between">
                 <span className="text-[24px] font-semibold text-text text-secret">{card.count}</span>
                 <Badge variant={card.danger ? "danger" : "primary"}>
-                  {card.danger ? "Revisar" : "Correcto"}
+                  {card.danger ? t("health.review") : t("health.ok")}
                 </Badge>
               </div>
             </div>
@@ -124,10 +122,8 @@ export const HealthReportView: React.FC<{
         })}
       </div>
 
-      <section className="rounded-panel border border-border bg-surface p-5">
-        <h2 className="text-[15px] font-semibold text-text mb-3">
-          Elementos con oportunidades de mejora
-        </h2>
+      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel">
+        <h2 className="text-[15px] font-semibold text-text mb-3">{t("health.improvementsTitle")}</h2>
         <div className="divide-y divide-border">
           {analysis.weak.length === 0 &&
           analysis.reused.length === 0 &&
@@ -135,7 +131,7 @@ export const HealthReportView: React.FC<{
           exposedItems.length === 0 ? (
             <div className="flex items-center gap-2.5 py-6 text-[13px] text-accent">
               <ShieldCheck className="h-5 w-5" strokeWidth={1.5} />
-              Todas las contraseñas analizadas cumplen criterios adecuados de higiene.
+              {t("health.allGood")}
             </div>
           ) : (
             [...new Set([...analysis.weak, ...analysis.reused, ...analysis.insecureUrls, ...exposedItems])].map(
@@ -146,14 +142,16 @@ export const HealthReportView: React.FC<{
                     <div className="text-caption">{item.data.login?.username}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {analysis.weak.includes(item) && <Badge variant="warning">Debil</Badge>}
-                    {analysis.reused.includes(item) && <Badge variant="danger">Reutilizada</Badge>}
+                    {analysis.weak.includes(item) && <Badge variant="warning">{t("health.badgeWeak")}</Badge>}
+                    {analysis.reused.includes(item) && <Badge variant="danger">{t("health.badgeReused")}</Badge>}
                     {analysis.insecureUrls.includes(item) && <Badge variant="warning">HTTP</Badge>}
                     {(hibpResults[item.id] ?? 0) > 0 && (
-                      <Badge variant="danger">Expuesta ({hibpResults[item.id]})</Badge>
+                      <Badge variant="danger">
+                        {t("health.badgeExposed", { count: hibpResults[item.id]! })}
+                      </Badge>
                     )}
                     <Button size="compact" variant="ghost" onClick={() => onOpenCipher(item.id)}>
-                      Abrir
+                      {t("common.open")}
                     </Button>
                   </div>
                 </div>
