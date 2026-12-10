@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { Check, Copy, Eye, EyeOff, RefreshCw } from "lucide-react";
 import { evaluatePasswordStrength } from "@klaveo/crypto";
+import { type Locale, translate } from "@klaveo/shared";
 import { cn } from "../utils.js";
 
 export interface PasswordFieldProps
@@ -157,6 +158,7 @@ export interface SecretTextProps {
   value: string;
   maskedByDefault?: boolean;
   allowReveal?: boolean;
+  locale?: Locale;
   onCopy?: (value: string) => void;
   className?: string;
 }
@@ -166,6 +168,7 @@ export const SecretText: React.FC<SecretTextProps> = ({
   value,
   maskedByDefault = true,
   allowReveal = true,
+  locale = "es",
   onCopy,
   className,
 }) => {
@@ -219,12 +222,12 @@ export const SecretText: React.FC<SecretTextProps> = ({
           {copied ? (
             <>
               <Check className="h-4 w-4 text-accent" strokeWidth={1.5} />
-              <span className="text-accent">Copiado</span>
+              <span className="text-accent">{translate(locale, "common.copied")}</span>
             </>
           ) : (
             <>
               <Copy className="h-4 w-4" strokeWidth={1.5} />
-              <span>Copiar</span>
+              <span>{translate(locale, "common.copy")}</span>
             </>
           )}
         </button>

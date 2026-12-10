@@ -32,7 +32,7 @@ export const Dialog: React.FC<DialogProps> = ({
       <DialogPrimitive.Content
         className={cn(
           "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2",
-          "rounded-panel border border-border bg-surface p-6 text-text shadow-2xl",
+          "rounded-panel border border-border bg-surface p-6 text-text shadow-elevated",
           maxWidthClass,
         )}
       >
@@ -162,7 +162,7 @@ export function DataTable<T extends { id: string }>({
   };
 
   return (
-    <div className="overflow-x-auto rounded-panel border border-border bg-surface">
+    <div className="overflow-x-auto rounded-panel border border-border bg-surface shadow-panel">
       <table className="w-full border-collapse text-left text-[13px]">
         <thead>
           <tr className="h-10 border-b border-border bg-raised/60 text-muted">

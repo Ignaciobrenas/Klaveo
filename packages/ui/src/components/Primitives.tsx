@@ -50,7 +50,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         type={type}
         disabled={disabled || loading}
         className={cn(
-          "inline-flex items-center justify-center gap-2 rounded-control font-medium transition-colors duration-150",
+          "inline-flex items-center justify-center gap-2 rounded-control font-medium transition-all duration-150 ease-out active:scale-[0.98]",
           "disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer select-none",
           variantClasses[variant],
           sizeClasses[size],
@@ -230,7 +230,7 @@ export const Checkbox: React.FC<CheckboxProps> = ({
         disabled={disabled}
         onCheckedChange={(v) => onCheckedChange(v === true)}
         className={cn(
-          "flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border border-border bg-bg",
+          "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border border-border bg-bg transition-colors duration-150",
           "data-[state=checked]:bg-primary data-[state=checked]:border-primary text-[#FFFFFF]",
           "disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer",
         )}
@@ -319,7 +319,7 @@ export const Badge: React.FC<BadgeProps> = ({ variant = "neutral", children, cla
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-[4px] border px-2 py-0.5 text-[12px] font-medium",
+        "inline-flex items-center gap-1 rounded-pill border px-2.5 py-0.5 text-[12px] font-medium",
         styles[variant],
         className,
       )}

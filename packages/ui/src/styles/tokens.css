@@ -1,6 +1,13 @@
-/* Tokens de diseno de Klaveo: paleta verde bosque (tema oscuro por defecto y claro) */
+/* Tokens de diseno de Klaveo: paleta verde bosque (oscuro y claro), bordes redondeados y color-scheme nativo */
 
 :root {
+  /* Radios modernos y armonicos en toda la jerarquia */
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-panel: 16px;
+  --radius-pill: 9999px;
+
+  /* Tema oscuro (Abeto / Musgo / Pino / Bosque / Esmeralda / Menta) */
   --bg: #0F1D17;
   --surface: #15271F;
   --raised: #1B3228;
@@ -13,12 +20,36 @@
   --danger: #E0675F;
   --warning: #D4A24A;
   --info: #5AA3C7;
-  --radius-control: 6px;
-  --radius-panel: 10px;
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.22);
+  --shadow-elevated: 0 12px 36px rgba(0, 0, 0, 0.45);
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
-  color-scheme: dark;
+
+  color-scheme: light dark;
+  accent-color: var(--primary);
+  scrollbar-color: var(--border) var(--bg);
 }
 
+/* Tema claro activable por preferencia de sistema cuando no hay override explicito */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #F4F7F5;
+    --surface: #FFFFFF;
+    --raised: #EDF3EF;
+    --border: #D9E4DD;
+    --text: #12241B;
+    --text-muted: #55695C;
+    --primary: #1E7A53;
+    --primary-hover: #176143;
+    --accent: #1E7A53;
+    --danger: #B3382F;
+    --warning: #8A5F10;
+    --info: #2A6E94;
+    --shadow-panel: 0 1px 2px rgba(18, 36, 27, 0.05), 0 6px 20px rgba(18, 36, 27, 0.06);
+    --shadow-elevated: 0 14px 36px rgba(18, 36, 27, 0.14);
+  }
+}
+
+/* Override explicito de tema claro */
 :root[data-theme="light"] {
   --bg: #F4F7F5;
   --surface: #FFFFFF;
@@ -32,15 +63,38 @@
   --danger: #B3382F;
   --warning: #8A5F10;
   --info: #2A6E94;
+  --shadow-panel: 0 1px 2px rgba(18, 36, 27, 0.05), 0 6px 20px rgba(18, 36, 27, 0.06);
+  --shadow-elevated: 0 14px 36px rgba(18, 36, 27, 0.14);
   color-scheme: light;
 }
 
+/* Override explicito de tema oscuro */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Sincronizacion CSS con meta[name="color-scheme"] (Modern Web Guidance) */
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
 }
 
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
+}
+
+/* Fallback de barras de desplazamiento en motores sin scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--bg);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 9999px;
+  }
 }
 
 html,
@@ -70,6 +124,7 @@ body {
   font-size: 20px;
   line-height: 1.25;
   font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
 .text-secret {

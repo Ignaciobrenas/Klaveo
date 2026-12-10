@@ -1,4 +1,4 @@
-// Preset compartido de Tailwind CSS con la paleta verde bosque de Klaveo
+// Preset compartido de Tailwind CSS con la paleta verde bosque, bordes redondeados y sombras de Klaveo
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: ["class", '[data-theme="dark"]'],
@@ -22,7 +22,13 @@ module.exports = {
       },
       borderRadius: {
         control: "var(--radius-control)",
+        card: "var(--radius-card)",
         panel: "var(--radius-panel)",
+        pill: "9999px",
+      },
+      boxShadow: {
+        panel: "var(--shadow-panel)",
+        elevated: "var(--shadow-elevated)",
       },
       fontFamily: {
         sans: ['"IBM Plex Sans"', "system-ui", "sans-serif"],

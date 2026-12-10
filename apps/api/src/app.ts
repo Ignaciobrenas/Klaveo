@@ -115,9 +115,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
   });
 
   app.setErrorHandler((error, _request, reply) => {
-    const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+    const errObj = error as { statusCode?: number; message?: string };
+    const status = errObj.statusCode && errObj.statusCode >= 400 ? errObj.statusCode : 500;
     const message =
-      status >= 500 ? "Error interno del servidor" : error.message || "Solicitud invalida";
+      status >= 500 ? "Error interno del servidor" : errObj.message || "Solicitud invalida";
     return reply.code(status).send({
       error: {
         code: status >= 500 ? ErrorCode.INTERNAL_ERROR : ErrorCode.VALIDATION_ERROR,

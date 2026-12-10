@@ -88,7 +88,8 @@ describe("Esquemas, politicas e i18n", () => {
   });
 
   it("traduce e interpola mensajes en es, ca y en", () => {
-    expect(translate("es", "vault.copiedClipboard", { seconds: 30 })).toContain("30 s");
+    expect(translate("es", "vault.copiedClipboard", { label: "Contraseña", seconds: 30 })).toContain("30 s");
+    expect(translate("en", "vault.copiedClipboard", { label: "Password", seconds: 30 })).toContain("30 s");
     expect(translate("ca", "vault.newItem")).toBe("Nou element");
     expect(translate("en", "auth.unlockTitle")).toBe("Unlock vault");
     expect(detectBrowserLocale("ca-ES")).toBe("ca");

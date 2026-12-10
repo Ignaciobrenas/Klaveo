@@ -1,4 +1,4 @@
-// Utilidad de composicion de clases Tailwind y gestion de tema (oscuro, claro, sistema)
+// Utilidad de composicion de clases Tailwind y gestion reactiva de tema (oscuro, claro, sistema)
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -8,7 +8,7 @@ export function cn(...inputs: ClassValue[]): string {
 
 export type ThemeMode = "dark" | "light" | "system";
 
-const THEME_STORAGE_KEY = "klaveo-theme";
+export const THEME_STORAGE_KEY = "klaveo-theme";
 
 /**
  * Resuelve el tema efectivo ("dark" | "light") segun el modo elegido y las preferencias del sistema.
@@ -65,4 +65,37 @@ export function loadStoredTheme(): ThemeMode {
     // Ignorar errores de almacenamiento
   }
   return "dark";
+}
+
+/**
+ * Suscribe cambios de esquema del sistema operativo y de almacenamiento entre pestanas.
+ */
+export function subscribeThemeChanges(
+  getMode: () => ThemeMode,
+  onSync: (mode: ThemeMode) => void,
+): () => void {
+  if (typeof window === "undefined") return () => undefined;
+
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  const onMediaChange = () => {
+    if (getMode() === "system") {
+      applyTheme("system");
+      onSync("system");
+    }
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === THEME_STORAGE_KEY) {
+      const next: ThemeMode =
+        e.newValue === "light" || e.newValue === "dark" ? e.newValue : "system";
+      applyTheme(next);
+      onSync(next);
+    }
+  };
+
+  media?.addEventListener?.("change", onMediaChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    media?.removeEventListener?.("change", onMediaChange);
+    window.removeEventListener("storage", onStorage);
+  };
 }
