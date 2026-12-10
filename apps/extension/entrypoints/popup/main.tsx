@@ -1,4 +1,4 @@
-// Popup de la extension (360 x 520): coincidencias del sitio primero, buscador, generador, TOTP y ajustes
+// Popup de la extension (360 x 520) con temas oscuro/claro, bordes redondeados e i18n completo (es/en)
 import React, { useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import {
@@ -11,13 +11,27 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { generatePassword, generateTotp } from "@klaveo/crypto";
-import { Button, Input, KlaveoLogo, PasswordField } from "@klaveo/ui";
+import { translate } from "@klaveo/shared";
+import {
+  Button,
+  KlaveoLogo,
+  LocaleToggle,
+  PasswordField,
+  ThemeToggle,
+  useLocale,
+  useTheme,
+} from "@klaveo/ui";
 import type { ExtensionCipherEntry, ExtensionMessage } from "../../lib/messages";
 import "../style.css";
 
 type PopupTab = "vault" | "generator" | "totp";
 
 function PopupApp() {
+  const { theme, setTheme } = useTheme();
+  const { locale, setLocale } = useLocale();
+  const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
+    translate(locale, key, params);
+
   const [unlocked, setUnlocked] = useState(false);
   const [email, setEmail] = useState("ignacio@empresa.es");
   const [masterPassword, setMasterPassword] = useState("");
@@ -97,7 +111,7 @@ function PopupApp() {
       type: "FILL_ACTIVE_TAB",
       entryId,
     } satisfies ExtensionMessage);
-    notify("Credenciales rellenadas en la pestana activa.");
+    notify(t("ext.filledToast"));
   };
 
   const filteredAll = useMemo(() => {
@@ -114,32 +128,41 @@ function PopupApp() {
     return (
       <div className="flex h-full flex-col justify-between p-5 bg-bg">
         <div>
-          <KlaveoLogo size={24} showWordmark />
-          <h1 className="mt-5 text-[18px] font-semibold text-text">Desbloquear la boveda</h1>
-          <p className="mt-1 text-caption">{email}</p>
+          <div className="flex items-center justify-between gap-2">
+            <KlaveoLogo size={22} showWordmark />
+            <div className="flex items-center gap-1">
+              <LocaleToggle locale={locale} onChange={setLocale} />
+              <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
+            </div>
+          </div>
 
-          <form onSubmit={handleUnlock} className="mt-5 flex flex-col gap-4">
-            <PasswordField
-              label="Contraseña maestra"
-              value={masterPassword}
-              onChange={(e) => setMasterPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
-            <Button type="submit" className="w-full">
-              Desbloquear
-            </Button>
-          </form>
+          <div className="mt-5 rounded-panel border border-border bg-surface p-4 shadow-panel">
+            <h1 className="text-[17px] font-semibold text-text">{t("auth.unlockTitle")}</h1>
+            <p className="mt-0.5 text-caption">{email}</p>
+
+            <form onSubmit={handleUnlock} className="mt-4 flex flex-col gap-3.5">
+              <PasswordField
+                label={t("auth.masterPassword")}
+                value={masterPassword}
+                onChange={(e) => setMasterPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+              <Button type="submit" className="w-full">
+                {t("auth.unlock")}
+              </Button>
+            </form>
+          </div>
         </div>
 
         <div className="flex items-center justify-between border-t border-border pt-3 text-caption">
-          <span>Zero-knowledge en storage.session</span>
+          <span>Zero-knowledge · storage.session</span>
           <button
             type="button"
             onClick={() => void browser.runtime.openOptionsPage()}
             className="text-accent hover:underline cursor-pointer"
           >
-            Opciones
+            {t("ext.options")}
           </button>
         </div>
       </div>
@@ -148,7 +171,6 @@ function PopupApp() {
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      {/* Encabezado con buscador y bloqueo */}
       <header className="flex items-center gap-2 border-b border-border bg-surface p-2.5">
         <div className="relative flex-1">
           <Search
@@ -159,18 +181,19 @@ function PopupApp() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar en la boveda"
+            placeholder={t("vault.searchPlaceholder")}
             className="h-8 w-full rounded-control border border-border bg-bg pl-8 pr-2 text-[13px] text-text placeholder:text-muted"
           />
         </div>
+        <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
         <button
           type="button"
           onClick={async () => {
             await browser.runtime.sendMessage({ type: "LOCK_VAULT" } satisfies ExtensionMessage);
             setUnlocked(false);
           }}
-          aria-label="Bloquear boveda"
-          title="Bloquear boveda"
+          aria-label={t("vault.lock")}
+          title={t("vault.lock")}
           className="flex h-8 w-8 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text cursor-pointer"
         >
           <Lock className="h-4 w-4" strokeWidth={1.5} />
@@ -183,22 +206,21 @@ function PopupApp() {
         </div>
       )}
 
-      {/* Cuerpo principal */}
       <main className="flex-1 overflow-y-auto p-3">
         {tab === "vault" && (
           <div className="flex flex-col gap-3">
             <div>
-              <div className="mb-1.5 text-[12px] font-medium text-muted">Para este sitio</div>
+              <div className="mb-1.5 text-[12px] font-medium text-muted">{t("ext.forThisSite")}</div>
               {matches.length === 0 ? (
-                <div className="rounded-control border border-border bg-surface px-3 py-2.5 text-[12px] text-muted">
-                  Sin coincidencias directas para la pestana actual.
+                <div className="rounded-card border border-border bg-surface px-3 py-2.5 text-[12px] text-muted">
+                  {t("ext.noSiteMatches")}
                 </div>
               ) : (
                 <div className="flex flex-col gap-1.5">
                   {matches.map((m) => (
                     <div
                       key={m.id}
-                      className="flex items-center justify-between gap-2 rounded-control border border-border bg-surface px-3 py-2"
+                      className="flex items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 shadow-sm"
                     >
                       <div className="min-w-0">
                         <div className="truncate text-[13px] font-medium text-text">
@@ -207,7 +229,7 @@ function PopupApp() {
                         <div className="truncate text-caption">{m.data.login?.username}</div>
                       </div>
                       <Button size="compact" onClick={() => void handleFill(m.id)}>
-                        Rellenar
+                        {t("ext.fill")}
                       </Button>
                     </div>
                   ))}
@@ -216,8 +238,8 @@ function PopupApp() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-[12px] font-medium text-muted">Todos los elementos</div>
-              <div className="divide-y divide-border rounded-control border border-border bg-surface">
+              <div className="mb-1.5 text-[12px] font-medium text-muted">{t("ext.allItems")}</div>
+              <div className="divide-y divide-border rounded-card border border-border bg-surface overflow-hidden">
                 {filteredAll.map((item) => (
                   <div
                     key={item.id}
@@ -230,17 +252,22 @@ function PopupApp() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        aria-label="Copiar contraseña"
+                        aria-label={t("vault.copyPassword")}
                         onClick={() => {
                           void navigator.clipboard.writeText(item.data.login?.password ?? "");
-                          notify("Contraseña copiada. Se borrara en 30 s.");
+                          notify(
+                            t("vault.copiedClipboard", {
+                              label: t("vault.password"),
+                              seconds: 30,
+                            }),
+                          );
                         }}
                         className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
                       >
                         <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                       </button>
                       <Button size="compact" variant="secondary" onClick={() => void handleFill(item.id)}>
-                        Rellenar
+                        {t("ext.fill")}
                       </Button>
                     </div>
                   </div>
@@ -252,7 +279,7 @@ function PopupApp() {
 
         {tab === "generator" && (
           <div className="flex flex-col gap-3">
-            <div className="rounded-control border border-border bg-surface p-3 text-secret break-all text-[15px] text-accent">
+            <div className="rounded-card border border-border bg-surface p-3.5 text-secret break-all text-[15px] text-accent">
               {generatedPw}
             </div>
             <div className="flex gap-2">
@@ -261,11 +288,13 @@ function PopupApp() {
                 size="compact"
                 onClick={() => {
                   void navigator.clipboard.writeText(generatedPw);
-                  notify("Contraseña generada copiada.");
+                  notify(
+                    t("vault.copiedClipboard", { label: t("vault.password"), seconds: 30 }),
+                  );
                 }}
               >
                 <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                Copiar
+                {t("common.copy")}
               </Button>
               <Button
                 size="compact"
@@ -283,7 +312,7 @@ function PopupApp() {
                 }
               >
                 <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-                Nueva
+                {t("gen.new")}
               </Button>
             </div>
           </div>
@@ -298,7 +327,7 @@ function PopupApp() {
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between rounded-control border border-border bg-surface px-3 py-2.5"
+                    className="flex items-center justify-between rounded-card border border-border bg-surface px-3.5 py-2.5"
                   >
                     <div>
                       <div className="text-[13px] font-medium text-text">{item.data.name}</div>
@@ -312,7 +341,7 @@ function PopupApp() {
                       onClick={() => {
                         if (state) {
                           void navigator.clipboard.writeText(state.code);
-                          notify("Codigo TOTP copiado.");
+                          notify(t("vault.copiedClipboard", { label: "TOTP", seconds: 30 }));
                         }
                       }}
                     >
@@ -325,7 +354,6 @@ function PopupApp() {
         )}
       </main>
 
-      {/* Barra inferior */}
       <footer className="grid grid-cols-4 border-t border-border bg-surface text-[12px]">
         <button
           type="button"
@@ -335,7 +363,7 @@ function PopupApp() {
           }`}
         >
           <KeyRound className="h-3.5 w-3.5" strokeWidth={1.5} />
-          Boveda
+          {t("nav.vault")}
         </button>
         <button
           type="button"
@@ -345,7 +373,7 @@ function PopupApp() {
           }`}
         >
           <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-          Generar
+          {t("nav.generator")}
         </button>
         <button
           type="button"
@@ -360,11 +388,11 @@ function PopupApp() {
         <button
           type="button"
           onClick={() => void browser.runtime.openOptionsPage()}
-          aria-label="Abrir opciones"
+          aria-label={t("ext.options")}
           className="flex h-10 items-center justify-center gap-1 text-muted hover:text-text cursor-pointer"
         >
           <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
-          Ajustes
+          {t("nav.settings")}
         </button>
       </footer>
     </div>
