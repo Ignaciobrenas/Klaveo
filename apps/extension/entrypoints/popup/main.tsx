@@ -1,30 +1,46 @@
-// Popup de la extension (360 x 520) con temas oscuro/claro, bordes redondeados e i18n completo (es/en)
+// Popup de la extension (360 x 520) con autenticador TOTP, captura QR en pagina, animaciones e i18n completo
 import React, { useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import {
   Copy,
   KeyRound,
   Lock,
+  QrCode,
   RefreshCw,
   Search,
+  SendHorizontal,
   Settings,
   ShieldCheck,
 } from "lucide-react";
-import { generatePassword, generateTotp } from "@klaveo/crypto";
+import { generatePassword, generateTotpWithNext } from "@klaveo/crypto";
 import { translate } from "@klaveo/shared";
 import {
+  AnimatedPage,
   Button,
   KlaveoLogo,
+  KlaveoMotionProvider,
   LocaleToggle,
   PasswordField,
   ThemeToggle,
+  TotpRing,
   useLocale,
   useTheme,
 } from "@klaveo/ui";
-import type { ExtensionCipherEntry, ExtensionMessage } from "../../lib/messages";
+import type {
+  CaptureQrResponse,
+  ExtensionCipherEntry,
+  ExtensionMessage,
+} from "../../lib/messages";
 import "../style.css";
 
 type PopupTab = "vault" | "generator" | "totp";
+
+interface TotpState {
+  code: string;
+  nextCode: string;
+  remaining: number;
+  period: number;
+}
 
 function PopupApp() {
   const { theme, setTheme } = useTheme();
@@ -40,10 +56,11 @@ function PopupApp() {
   const [matches, setMatches] = useState<ExtensionCipherEntry[]>([]);
   const [allItems, setAllItems] = useState<ExtensionCipherEntry[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [capturingQr, setCapturingQr] = useState(false);
   const [generatedPw, setGeneratedPw] = useState(() =>
     generatePassword({ length: 20, uppercase: true, lowercase: true, digits: true, symbols: true }),
   );
-  const [totpMap, setTotpMap] = useState<Record<string, { code: string; remaining: number }>>({});
+  const [totpMap, setTotpMap] = useState<Record<string, TotpState>>({});
 
   const loadVaultState = async () => {
     const status = (await browser.runtime.sendMessage({
@@ -73,12 +90,17 @@ function PopupApp() {
     if (!unlocked) return;
     let active = true;
     const tick = async () => {
-      const next: Record<string, { code: string; remaining: number }> = {};
+      const next: Record<string, TotpState> = {};
       for (const item of allItems) {
         const secret = item.data.login?.totpSecret;
         if (!secret) continue;
-        const r = await generateTotp({ secret });
-        next[item.id] = { code: r.code, remaining: r.remainingSeconds };
+        const r = await generateTotpWithNext({ secret });
+        next[item.id] = {
+          code: r.code,
+          nextCode: r.nextCode,
+          remaining: r.remainingSeconds,
+          period: r.period,
+        };
       }
       if (active) setTotpMap(next);
     };
@@ -92,7 +114,7 @@ function PopupApp() {
 
   const notify = (msg: string) => {
     setFeedback(msg);
-    window.setTimeout(() => setFeedback(null), 2600);
+    window.setTimeout(() => setFeedback(null), 2800);
   };
 
   const handleUnlock = async (e: React.FormEvent) => {
@@ -114,6 +136,36 @@ function PopupApp() {
     notify(t("ext.filledToast"));
   };
 
+  const handleFillTotp = async (entryId: string) => {
+    const res = (await browser.runtime.sendMessage({
+      type: "FILL_ACTIVE_TAB_TOTP",
+      entryId,
+    } satisfies ExtensionMessage)) as { ok: boolean; filled: boolean; code?: string };
+    if (res.code && !res.filled) {
+      void navigator.clipboard.writeText(res.code);
+      notify(t("vault.copiedClipboard", { label: "2FA", seconds: 30 }));
+    } else if (res.ok) {
+      notify(t("ext.filledToast"));
+    }
+  };
+
+  const handleCapturePageQr = async () => {
+    setCapturingQr(true);
+    try {
+      const res = (await browser.runtime.sendMessage({
+        type: "CAPTURE_PAGE_QR",
+      } satisfies ExtensionMessage)) as CaptureQrResponse;
+      if (res.captured > 0) {
+        await loadVaultState();
+        notify(t("auth2fa.captureSuccess"));
+      } else {
+        notify(t("auth2fa.captureNotFound"));
+      }
+    } finally {
+      setCapturingQr(false);
+    }
+  };
+
   const filteredAll = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return allItems;
@@ -124,9 +176,14 @@ function PopupApp() {
     );
   }, [allItems, query]);
 
+  const totpItems = useMemo(
+    () => filteredAll.filter((i) => Boolean(i.data.login?.totpSecret)),
+    [filteredAll],
+  );
+
   if (!unlocked) {
     return (
-      <div className="flex h-full flex-col justify-between p-5 bg-bg">
+      <div className="klaveo-ambient flex h-full flex-col justify-between p-5 bg-bg">
         <div>
           <div className="flex items-center justify-between gap-2">
             <KlaveoLogo size={22} showWordmark />
@@ -136,7 +193,7 @@ function PopupApp() {
             </div>
           </div>
 
-          <div className="mt-5 rounded-panel border border-border bg-surface p-4 shadow-panel">
+          <AnimatedPage className="mt-5 rounded-panel border border-border bg-surface p-4 shadow-panel">
             <h1 className="text-[17px] font-semibold text-text">{t("auth.unlockTitle")}</h1>
             <p className="mt-0.5 text-caption">{email}</p>
 
@@ -152,7 +209,7 @@ function PopupApp() {
                 {t("auth.unlock")}
               </Button>
             </form>
-          </div>
+          </AnimatedPage>
         </div>
 
         <div className="flex items-center justify-between border-t border-border pt-3 text-caption">
@@ -170,8 +227,8 @@ function PopupApp() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-bg">
-      <header className="flex items-center gap-2 border-b border-border bg-surface p-2.5">
+    <div className="klaveo-ambient flex h-full flex-col bg-bg">
+      <header className="flex items-center gap-2 border-b border-border bg-surface/95 p-2.5">
         <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
@@ -194,7 +251,7 @@ function PopupApp() {
           }}
           aria-label={t("vault.lock")}
           title={t("vault.lock")}
-          className="flex h-8 w-8 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text cursor-pointer"
+          className="flex h-8 w-8 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text transition-colors cursor-pointer"
         >
           <Lock className="h-4 w-4" strokeWidth={1.5} />
         </button>
@@ -208,7 +265,7 @@ function PopupApp() {
 
       <main className="flex-1 overflow-y-auto p-3">
         {tab === "vault" && (
-          <div className="flex flex-col gap-3">
+          <AnimatedPage key="tab-vault" className="flex flex-col gap-3">
             <div>
               <div className="mb-1.5 text-[12px] font-medium text-muted">{t("ext.forThisSite")}</div>
               {matches.length === 0 ? (
@@ -220,7 +277,7 @@ function PopupApp() {
                   {matches.map((m) => (
                     <div
                       key={m.id}
-                      className="flex items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 shadow-sm"
+                      className="flex items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 shadow-sm hover:border-border-strong transition-colors"
                     >
                       <div className="min-w-0">
                         <div className="truncate text-[13px] font-medium text-text">
@@ -243,7 +300,7 @@ function PopupApp() {
                 {filteredAll.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-[13px]"
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] hover:bg-raised/60 transition-colors"
                   >
                     <div className="min-w-0">
                       <div className="truncate font-medium text-text">{item.data.name}</div>
@@ -266,7 +323,11 @@ function PopupApp() {
                       >
                         <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                       </button>
-                      <Button size="compact" variant="secondary" onClick={() => void handleFill(item.id)}>
+                      <Button
+                        size="compact"
+                        variant="secondary"
+                        onClick={() => void handleFill(item.id)}
+                      >
                         {t("ext.fill")}
                       </Button>
                     </div>
@@ -274,12 +335,12 @@ function PopupApp() {
                 ))}
               </div>
             </div>
-          </div>
+          </AnimatedPage>
         )}
 
         {tab === "generator" && (
-          <div className="flex flex-col gap-3">
-            <div className="rounded-card border border-border bg-surface p-3.5 text-secret break-all text-[15px] text-accent">
+          <AnimatedPage key="tab-generator" className="flex flex-col gap-3">
+            <div className="rounded-card border border-border bg-surface p-3.5 text-secret break-all text-[15px] text-accent shadow-sm">
               {generatedPw}
             </div>
             <div className="flex gap-2">
@@ -315,42 +376,89 @@ function PopupApp() {
                 {t("gen.new")}
               </Button>
             </div>
-          </div>
+          </AnimatedPage>
         )}
 
         {tab === "totp" && (
-          <div className="flex flex-col gap-2">
-            {allItems
-              .filter((i) => i.data.login?.totpSecret)
-              .map((item) => {
+          <AnimatedPage key="tab-totp" className="flex flex-col gap-2.5">
+            <Button
+              size="compact"
+              variant="secondary"
+              loading={capturingQr}
+              onClick={() => void handleCapturePageQr()}
+              className="w-full"
+            >
+              <QrCode className="h-3.5 w-3.5" strokeWidth={1.5} />
+              {t("auth2fa.capturePageQr")}
+            </Button>
+
+            {totpItems.length === 0 ? (
+              <div className="rounded-card border border-border bg-surface px-3 py-4 text-center text-[12px] text-muted">
+                {t("auth2fa.emptyTitle")}
+              </div>
+            ) : (
+              totpItems.map((item) => {
                 const state = totpMap[item.id];
+                const formatted = state
+                  ? `${state.code.slice(0, 3)} ${state.code.slice(3)}`
+                  : "--- ---";
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between rounded-card border border-border bg-surface px-3.5 py-2.5"
+                    className="flex items-center justify-between gap-2.5 rounded-card border border-border bg-surface px-3 py-2.5 shadow-sm hover:border-border-strong transition-colors"
                   >
-                    <div>
-                      <div className="text-[13px] font-medium text-text">{item.data.name}</div>
-                      <div className="text-[16px] font-semibold tracking-widest text-accent text-secret">
-                        {state ? `${state.code.slice(0, 3)} ${state.code.slice(3)}` : "------"}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <TotpRing
+                        remainingSeconds={state?.remaining ?? 30}
+                        period={state?.period ?? 30}
+                        size={36}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-[12px] font-medium text-text">
+                          {item.data.name}
+                        </div>
+                        <div className="text-[16px] font-semibold tracking-widest text-accent text-secret">
+                          {formatted}
+                        </div>
+                        {state && (
+                          <div className="text-[10px] text-muted text-secret">
+                            {t("auth2fa.nextCode", {
+                              code: `${state.nextCode.slice(0, 3)} ${state.nextCode.slice(3)}`,
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <Button
-                      size="compact"
-                      variant="secondary"
-                      onClick={() => {
-                        if (state) {
-                          void navigator.clipboard.writeText(state.code);
-                          notify(t("vault.copiedClipboard", { label: "TOTP", seconds: 30 }));
-                        }
-                      }}
-                    >
-                      {state ? `${state.remaining} s` : "--"}
-                    </Button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={t("common.copy")}
+                        title={t("common.copy")}
+                        onClick={() => {
+                          if (state) {
+                            void navigator.clipboard.writeText(state.code);
+                            notify(t("vault.copiedClipboard", { label: "2FA", seconds: 30 }));
+                          }
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                      <Button
+                        size="compact"
+                        onClick={() => void handleFillTotp(item.id)}
+                        title={t("auth2fa.fillCode")}
+                      >
+                        <SendHorizontal className="h-3 w-3" strokeWidth={1.5} />
+                        2FA
+                      </Button>
+                    </div>
                   </div>
                 );
-              })}
-          </div>
+              })
+            )}
+          </AnimatedPage>
         )}
       </main>
 
@@ -358,7 +466,7 @@ function PopupApp() {
         <button
           type="button"
           onClick={() => setTab("vault")}
-          className={`flex h-10 items-center justify-center gap-1 cursor-pointer ${
+          className={`flex h-10 items-center justify-center gap-1 cursor-pointer transition-colors ${
             tab === "vault" ? "text-accent font-medium" : "text-muted hover:text-text"
           }`}
         >
@@ -368,7 +476,7 @@ function PopupApp() {
         <button
           type="button"
           onClick={() => setTab("generator")}
-          className={`flex h-10 items-center justify-center gap-1 cursor-pointer ${
+          className={`flex h-10 items-center justify-center gap-1 cursor-pointer transition-colors ${
             tab === "generator" ? "text-accent font-medium" : "text-muted hover:text-text"
           }`}
         >
@@ -378,18 +486,18 @@ function PopupApp() {
         <button
           type="button"
           onClick={() => setTab("totp")}
-          className={`flex h-10 items-center justify-center gap-1 cursor-pointer ${
+          className={`flex h-10 items-center justify-center gap-1 cursor-pointer transition-colors ${
             tab === "totp" ? "text-accent font-medium" : "text-muted hover:text-text"
           }`}
         >
           <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
-          TOTP
+          2FA
         </button>
         <button
           type="button"
           onClick={() => void browser.runtime.openOptionsPage()}
           aria-label={t("ext.options")}
-          className="flex h-10 items-center justify-center gap-1 text-muted hover:text-text cursor-pointer"
+          className="flex h-10 items-center justify-center gap-1 text-muted hover:text-text cursor-pointer transition-colors"
         >
           <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
           {t("nav.settings")}
@@ -401,6 +509,8 @@ function PopupApp() {
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <PopupApp />
+    <KlaveoMotionProvider>
+      <PopupApp />
+    </KlaveoMotionProvider>
   </React.StrictMode>,
 );

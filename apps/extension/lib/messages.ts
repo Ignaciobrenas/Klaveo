@@ -15,7 +15,11 @@ export type ExtensionMessage =
   | { type: "GET_MATCHES_FOR_URL"; url: string }
   | { type: "GET_ALL_ITEMS" }
   | { type: "FILL_ACTIVE_TAB"; entryId: string }
+  | { type: "FILL_ACTIVE_TAB_TOTP"; entryId: string }
   | { type: "FILL_CREDENTIALS"; username: string; password: string; totp?: string }
+  | { type: "FILL_TOTP_ONLY"; code: string }
+  | { type: "CAPTURE_PAGE_QR" }
+  | { type: "SCAN_PAGE_QR" }
   | { type: "SAVE_DETECTED_LOGIN"; url: string; username: string; password: string }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; settings: ExtensionSettings }
@@ -25,6 +29,12 @@ export interface ExtensionStatusResponse {
   unlocked: boolean;
   email: string;
   itemCount: number;
+}
+
+export interface CaptureQrResponse {
+  ok: boolean;
+  captured: number;
+  names: string[];
 }
 
 export const SESSION_STORAGE_KEYS = {
