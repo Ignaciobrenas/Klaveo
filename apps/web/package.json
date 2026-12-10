@@ -21,12 +21,16 @@
     "@klaveo/shared": "workspace:*",
     "@klaveo/ui": "workspace:*",
     "@tanstack/react-query": "^5.71.5",
+    "framer-motion": "^12.6.2",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.487.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@klaveo/config": "workspace:*",
+    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",

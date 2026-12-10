@@ -1,9 +1,11 @@
-// Aplicacion principal del cliente web Klaveo con temas oscuro/claro, i18n completo es/en y atajos globales
+// Aplicacion principal del cliente web Klaveo: Autenticador 2FA interno, animaciones Framer Motion, portapapeles con cuenta atras y temas
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   ArrowLeftRight,
   Building2,
+  ClipboardCheck,
   KeyRound,
   Link2,
   Lock,
@@ -13,13 +15,17 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  ShieldCheck,
+  X,
 } from "lucide-react";
-import { translate } from "@klaveo/shared";
+import { type AuthenticatorAccount, translate } from "@klaveo/shared";
 import {
+  AnimatedPage,
   Badge,
   type CommandAction,
   CommandPalette,
   KlaveoLogo,
+  KlaveoMotionProvider,
   LocaleToggle,
   ThemeToggle,
   ToastProvider,
@@ -27,6 +33,7 @@ import {
   useTheme,
   useToast,
 } from "@klaveo/ui";
+import { AuthenticatorView } from "./components/AuthenticatorView.js";
 import { AuthScreens } from "./components/AuthScreens.js";
 import { GeneratorView } from "./components/GeneratorView.js";
 import { HealthReportView } from "./components/HealthReportView.js";
@@ -47,6 +54,7 @@ import {
 
 type NavSection =
   | "vault"
+  | "authenticator"
   | "generator"
   | "health"
   | "sends"
@@ -79,14 +87,27 @@ function KlaveoWebAppInner() {
 
   const [folders, setFolders] = useState<VaultFolder[]>([]);
   const [ciphers, setCiphers] = useState<VaultCipher[]>([]);
+  const [authAccounts, setAuthAccounts] = useState<AuthenticatorAccount[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [section, setSection] = useState<NavSection>("vault");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [autoLockMinutes, setAutoLockMinutes] = useState(15);
 
-  const clipboardTimerRef = useRef<number | null>(null);
+  // Estado de cuenta atras visible del portapapeles
+  const [clipboardRemaining, setClipboardRemaining] = useState<number>(0);
+  const clipboardIntervalRef = useRef<number | null>(null);
   const inactivityTimerRef = useRef<number | null>(null);
+
+  const clearClipboardNow = useCallback(() => {
+    if (clipboardIntervalRef.current) {
+      window.clearInterval(clipboardIntervalRef.current);
+      clipboardIntervalRef.current = null;
+    }
+    setClipboardRemaining(0);
+    void navigator.clipboard?.writeText("").catch(() => undefined);
+    pushToast({ message: t("vault.clipboardCleared") });
+  }, [pushToast, t]);
 
   const handleLock = useCallback(() => {
     engineRef.current.lock();
@@ -120,13 +141,30 @@ function KlaveoWebAppInner() {
       pushToast({
         message: t("vault.copiedClipboard", { label, seconds: CLIPBOARD_CLEAR_SECONDS }),
       });
-      if (clipboardTimerRef.current) window.clearTimeout(clipboardTimerRef.current);
-      clipboardTimerRef.current = window.setTimeout(() => {
-        void navigator.clipboard?.writeText("").catch(() => undefined);
-      }, CLIPBOARD_CLEAR_SECONDS * 1000);
+      if (clipboardIntervalRef.current) window.clearInterval(clipboardIntervalRef.current);
+      setClipboardRemaining(CLIPBOARD_CLEAR_SECONDS);
+      clipboardIntervalRef.current = window.setInterval(() => {
+        setClipboardRemaining((prev) => {
+          if (prev <= 1) {
+            if (clipboardIntervalRef.current) {
+              window.clearInterval(clipboardIntervalRef.current);
+              clipboardIntervalRef.current = null;
+            }
+            void navigator.clipboard?.writeText("").catch(() => undefined);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
     },
     [pushToast, t],
   );
+
+  useEffect(() => {
+    return () => {
+      if (clipboardIntervalRef.current) window.clearInterval(clipboardIntervalRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!unlocked) return;
@@ -157,14 +195,19 @@ function KlaveoWebAppInner() {
   }, [unlocked, ciphers, selectedId, handleLock, copySecret, t]);
 
   const persist = useCallback(
-    async (nextFolders: VaultFolder[], nextCiphers: VaultCipher[]) => {
+    async (
+      nextFolders: VaultFolder[],
+      nextCiphers: VaultCipher[],
+      nextAuthAccounts: AuthenticatorAccount[] = authAccounts,
+    ) => {
       await engineRef.current.persistEncryptedCache(
         lastAuthHash || loadEncryptedCache()?.authHashCheck || "local",
         nextFolders,
         nextCiphers,
+        nextAuthAccounts,
       );
     },
-    [lastAuthHash],
+    [lastAuthHash, authAccounts],
   );
 
   const handleRegister = async (payload: { email: string; name: string; password: string }) => {
@@ -178,6 +221,7 @@ function KlaveoWebAppInner() {
       });
       setFolders(res.folders);
       setCiphers(res.ciphers);
+      setAuthAccounts(res.authenticatorAccounts);
       setSelectedId(res.ciphers[0]?.id ?? null);
       setLastAuthHash(loadEncryptedCache()?.authHashCheck ?? "");
       setUnlocked(true);
@@ -206,6 +250,7 @@ function KlaveoWebAppInner() {
       });
       setFolders(res.folders);
       setCiphers(res.ciphers);
+      setAuthAccounts(res.authenticatorAccounts);
       setSelectedId(res.ciphers[0]?.id ?? null);
       setRequires2fa(false);
       setUnlocked(true);
@@ -228,6 +273,7 @@ function KlaveoWebAppInner() {
     setUnlocked(false);
     setFolders([]);
     setCiphers([]);
+    setAuthAccounts([]);
     setAuthMode("login");
   };
 
@@ -239,6 +285,12 @@ function KlaveoWebAppInner() {
         shortcut: "Ctrl+L",
         icon: <Lock className="h-4 w-4" strokeWidth={1.5} />,
         onSelect: handleLock,
+      },
+      {
+        id: "cmd-auth2fa",
+        label: t("auth2fa.title"),
+        icon: <ShieldCheck className="h-4 w-4" strokeWidth={1.5} />,
+        onSelect: () => setSection("authenticator"),
       },
       {
         id: "cmd-gen",
@@ -301,6 +353,7 @@ function KlaveoWebAppInner() {
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   }> = [
     { id: "vault", label: t("nav.vault"), icon: Shield },
+    { id: "authenticator", label: t("nav.authenticator"), icon: ShieldCheck },
     { id: "generator", label: t("nav.generator"), icon: RefreshCw },
     { id: "health", label: t("nav.health"), icon: Activity },
     { id: "sends", label: t("nav.sends"), icon: Link2 },
@@ -310,11 +363,11 @@ function KlaveoWebAppInner() {
   ];
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-bg text-text">
+    <div className="flex h-screen w-screen overflow-hidden klaveo-ambient text-text">
       <nav
         aria-label={t("nav.vault")}
-        className={`flex shrink-0 flex-col border-r border-border bg-surface transition-all duration-150 ${
-          sidebarCollapsed ? "w-[60px]" : "w-[248px]"
+        className={`flex shrink-0 flex-col border-r border-border bg-surface/95 backdrop-blur-md transition-all duration-200 ${
+          sidebarCollapsed ? "w-[60px]" : "w-[252px]"
         }`}
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-3">
@@ -343,14 +396,19 @@ function KlaveoWebAppInner() {
                 type="button"
                 title={item.label}
                 onClick={() => setSection(item.id)}
-                className={`flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] transition-colors cursor-pointer ${
-                  active
-                    ? "bg-raised text-text font-medium"
-                    : "text-muted hover:bg-raised/60 hover:text-text"
+                className={`relative flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] transition-colors cursor-pointer ${
+                  active ? "text-text font-medium" : "text-muted hover:text-text"
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                {active && (
+                  <motion.span
+                    layoutId="web-nav-pill"
+                    transition={{ type: "spring", stiffness: 360, damping: 30 }}
+                    className="absolute inset-0 rounded-control bg-raised border border-border"
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4 shrink-0" strokeWidth={1.5} />
+                {!sidebarCollapsed && <span className="relative z-10 truncate">{item.label}</span>}
               </button>
             );
           })}
@@ -391,137 +449,217 @@ function KlaveoWebAppInner() {
         </div>
       </nav>
 
-      <main className="flex-1 overflow-y-auto">
-        {section === "vault" && (
-          <VaultWorkspace
-            locale={locale}
-            folders={folders}
-            ciphers={ciphers}
-            selectedId={selectedId}
-            onSelectId={setSelectedId}
-            onCopySecret={copySecret}
-            onOpenCommandPalette={() => setPaletteOpen(true)}
-            onCreateFolder={(name) => {
-              const next = [...folders, { id: crypto.randomUUID(), name }];
-              setFolders(next);
-              void persist(next, ciphers);
-              pushToast({ message: t("vault.folderCreatedToast", { name }) });
-            }}
-            onSaveCipher={(updated) => {
-              const exists = ciphers.some((c) => c.id === updated.id);
-              const next = exists
-                ? ciphers.map((c) => (c.id === updated.id ? updated : c))
-                : [updated, ...ciphers];
-              setCiphers(next);
-              setSelectedId(updated.id);
-              void persist(folders, next);
-              pushToast({ message: t("vault.savedToast") });
-            }}
-            onTrashCipher={(id) => {
-              const prevCiphers = ciphers;
-              const next = ciphers.map((c) =>
-                c.id === id ? { ...c, deletedAt: new Date().toISOString() } : c,
-              );
-              setCiphers(next);
-              void persist(folders, next);
-              pushToast({
-                message: t("vault.trashedToast"),
-                undoLabel: t("common.undo"),
-                onUndo: () => {
-                  setCiphers(prevCiphers);
-                  void persist(folders, prevCiphers);
-                },
-              });
-            }}
-            onRestoreCipher={(id) => {
-              const next = ciphers.map((c) => (c.id === id ? { ...c, deletedAt: null } : c));
-              setCiphers(next);
-              void persist(folders, next);
-              pushToast({ message: t("vault.restoredToast") });
-            }}
-            onDeletePermanent={(id) => {
-              const next = ciphers.filter((c) => c.id !== id);
-              setCiphers(next);
-              setSelectedId(null);
-              void persist(folders, next);
-              pushToast({ message: t("vault.deletedToast") });
-            }}
-          />
-        )}
+      <main className="relative flex-1 overflow-y-auto">
+        <AnimatePresence mode="wait">
+          {section === "vault" && (
+            <AnimatedPage pageKey="vault" className="h-full">
+              <VaultWorkspace
+                locale={locale}
+                folders={folders}
+                ciphers={ciphers}
+                selectedId={selectedId}
+                onSelectId={setSelectedId}
+                onCopySecret={copySecret}
+                onOpenCommandPalette={() => setPaletteOpen(true)}
+                onCreateFolder={(name) => {
+                  const next = [...folders, { id: crypto.randomUUID(), name }];
+                  setFolders(next);
+                  void persist(next, ciphers);
+                  pushToast({ message: t("vault.folderCreatedToast", { name }) });
+                }}
+                onSaveCipher={(updated) => {
+                  const exists = ciphers.some((c) => c.id === updated.id);
+                  const next = exists
+                    ? ciphers.map((c) => (c.id === updated.id ? updated : c))
+                    : [updated, ...ciphers];
+                  setCiphers(next);
+                  setSelectedId(updated.id);
+                  void persist(folders, next);
+                  pushToast({ message: t("vault.savedToast") });
+                }}
+                onTrashCipher={(id) => {
+                  const prevCiphers = ciphers;
+                  const next = ciphers.map((c) =>
+                    c.id === id ? { ...c, deletedAt: new Date().toISOString() } : c,
+                  );
+                  setCiphers(next);
+                  void persist(folders, next);
+                  pushToast({
+                    message: t("vault.trashedToast"),
+                    undoLabel: t("common.undo"),
+                    onUndo: () => {
+                      setCiphers(prevCiphers);
+                      void persist(folders, prevCiphers);
+                    },
+                  });
+                }}
+                onRestoreCipher={(id) => {
+                  const next = ciphers.map((c) => (c.id === id ? { ...c, deletedAt: null } : c));
+                  setCiphers(next);
+                  void persist(folders, next);
+                  pushToast({ message: t("vault.restoredToast") });
+                }}
+                onDeletePermanent={(id) => {
+                  const next = ciphers.filter((c) => c.id !== id);
+                  setCiphers(next);
+                  setSelectedId(null);
+                  void persist(folders, next);
+                  pushToast({ message: t("vault.deletedToast") });
+                }}
+              />
+            </AnimatedPage>
+          )}
 
-        {section === "generator" && <GeneratorView locale={locale} onCopy={copySecret} />}
+          {section === "authenticator" && (
+            <AnimatedPage pageKey="authenticator">
+              <AuthenticatorView
+                locale={locale}
+                ciphers={ciphers}
+                standaloneAccounts={authAccounts}
+                onAddAccounts={(added) => {
+                  const next = [...added, ...authAccounts];
+                  setAuthAccounts(next);
+                  void persist(folders, ciphers, next);
+                }}
+                onTogglePin={(id) => {
+                  const next = authAccounts.map((a) =>
+                    a.id === id ? { ...a, pinned: !a.pinned } : a,
+                  );
+                  setAuthAccounts(next);
+                  void persist(folders, ciphers, next);
+                }}
+                onRemoveStandalone={(id) => {
+                  const next = authAccounts.filter((a) => a.id !== id);
+                  setAuthAccounts(next);
+                  void persist(folders, ciphers, next);
+                  pushToast({ message: t("auth2fa.removedToast") });
+                }}
+                onOpenVaultCipher={(cipherId) => {
+                  setSelectedId(cipherId);
+                  setSection("vault");
+                }}
+                onCopySecret={copySecret}
+                onNotify={(msg) => pushToast({ message: msg })}
+              />
+            </AnimatedPage>
+          )}
 
-        {section === "health" && (
-          <HealthReportView
-            locale={locale}
-            ciphers={ciphers}
-            onOpenCipher={(id) => {
-              setSelectedId(id);
-              setSection("vault");
-            }}
-          />
-        )}
+          {section === "generator" && (
+            <AnimatedPage pageKey="generator">
+              <GeneratorView locale={locale} onCopy={copySecret} />
+            </AnimatedPage>
+          )}
 
-        {section === "sends" && <SendsView locale={locale} onCopy={copySecret} />}
+          {section === "health" && (
+            <AnimatedPage pageKey="health">
+              <HealthReportView
+                locale={locale}
+                ciphers={ciphers}
+                onOpenCipher={(id) => {
+                  setSelectedId(id);
+                  setSection("vault");
+                }}
+              />
+            </AnimatedPage>
+          )}
 
-        {section === "import_export" && (
-          <ImportExportView
-            locale={locale}
-            ciphers={ciphers}
-            folders={folders}
-            policies={engineRef.current.policies}
-            onNotify={(msg) => pushToast({ message: msg })}
-            onImportItems={(imported) => {
-              const folderMap = new Map(folders.map((f) => [f.name.toLowerCase(), f.id]));
-              const nextFolders = [...folders];
-              const newCiphers: VaultCipher[] = imported.map((item) => {
-                let folderId: string | null = null;
-                if (item.folderName) {
-                  const existingId = folderMap.get(item.folderName.toLowerCase());
-                  if (existingId) {
-                    folderId = existingId;
-                  } else {
-                    folderId = crypto.randomUUID();
-                    folderMap.set(item.folderName.toLowerCase(), folderId);
-                    nextFolders.push({ id: folderId, name: item.folderName });
-                  }
-                }
-                return {
-                  id: crypto.randomUUID(),
-                  type: item.type,
-                  folderId,
-                  orgId: null,
-                  favorite: Boolean(item.favorite),
-                  deletedAt: null,
-                  revision: 1,
-                  updatedAt: new Date().toISOString(),
-                  data: item.data,
-                };
-              });
-              const merged = [...newCiphers, ...ciphers];
-              setFolders(nextFolders);
-              setCiphers(merged);
-              void persist(nextFolders, merged);
-            }}
-          />
-        )}
+          {section === "sends" && (
+            <AnimatedPage pageKey="sends">
+              <SendsView locale={locale} onCopy={copySecret} />
+            </AnimatedPage>
+          )}
 
-        {section === "organizations" && (
-          <OrganizationsView locale={locale} onNotify={(msg) => pushToast({ message: msg })} />
-        )}
+          {section === "import_export" && (
+            <AnimatedPage pageKey="import_export">
+              <ImportExportView
+                locale={locale}
+                ciphers={ciphers}
+                folders={folders}
+                policies={engineRef.current.policies}
+                onNotify={(msg) => pushToast({ message: msg })}
+                onImportItems={(imported) => {
+                  const folderMap = new Map(folders.map((f) => [f.name.toLowerCase(), f.id]));
+                  const nextFolders = [...folders];
+                  const newCiphers: VaultCipher[] = imported.map((item) => {
+                    let folderId: string | null = null;
+                    if (item.folderName) {
+                      const existingId = folderMap.get(item.folderName.toLowerCase());
+                      if (existingId) {
+                        folderId = existingId;
+                      } else {
+                        folderId = crypto.randomUUID();
+                        folderMap.set(item.folderName.toLowerCase(), folderId);
+                        nextFolders.push({ id: folderId, name: item.folderName });
+                      }
+                    }
+                    return {
+                      id: crypto.randomUUID(),
+                      type: item.type,
+                      folderId,
+                      orgId: null,
+                      favorite: Boolean(item.favorite),
+                      deletedAt: null,
+                      revision: 1,
+                      updatedAt: new Date().toISOString(),
+                      data: item.data,
+                    };
+                  });
+                  const merged = [...newCiphers, ...ciphers];
+                  setFolders(nextFolders);
+                  setCiphers(merged);
+                  void persist(nextFolders, merged);
+                }}
+              />
+            </AnimatedPage>
+          )}
 
-        {section === "settings" && (
-          <SettingsView
-            email={engineRef.current.currentUser?.email ?? ""}
-            theme={theme}
-            locale={locale}
-            autoLockMinutes={autoLockMinutes}
-            onThemeChange={setTheme}
-            onLocaleChange={setLocale}
-            onAutoLockChange={setAutoLockMinutes}
-            onNotify={(msg) => pushToast({ message: msg })}
-          />
-        )}
+          {section === "organizations" && (
+            <AnimatedPage pageKey="organizations">
+              <OrganizationsView locale={locale} onNotify={(msg) => pushToast({ message: msg })} />
+            </AnimatedPage>
+          )}
+
+          {section === "settings" && (
+            <AnimatedPage pageKey="settings">
+              <SettingsView
+                email={engineRef.current.currentUser?.email ?? ""}
+                theme={theme}
+                locale={locale}
+                autoLockMinutes={autoLockMinutes}
+                onThemeChange={setTheme}
+                onLocaleChange={setLocale}
+                onAutoLockChange={setAutoLockMinutes}
+                onNotify={(msg) => pushToast({ message: msg })}
+              />
+            </AnimatedPage>
+          )}
+        </AnimatePresence>
+
+        {/* Pildora flotante animada de cuenta atras de borrado de portapapeles */}
+        <AnimatePresence>
+          {clipboardRemaining > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}
+              className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 flex items-center gap-3 rounded-pill border border-border klaveo-glass px-4 py-2 text-[12px] text-text shadow-elevated"
+            >
+              <ClipboardCheck className="h-4 w-4 text-accent shrink-0" strokeWidth={1.6} />
+              <span className="text-secret">
+                {t("vault.clipboardCountdown", { seconds: clipboardRemaining })}
+              </span>
+              <button
+                type="button"
+                onClick={clearClipboardNow}
+                className="inline-flex items-center gap-1 rounded-pill bg-raised px-2.5 py-0.5 text-[11px] font-medium text-accent hover:text-text cursor-pointer"
+              >
+                <X className="h-3 w-3" strokeWidth={1.8} />
+                {t("vault.clearClipboardNow")}
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       <CommandPalette
@@ -535,7 +673,9 @@ function KlaveoWebAppInner() {
 }
 
 export const App: React.FC = () => (
-  <ToastProvider>
-    <KlaveoWebAppInner />
-  </ToastProvider>
+  <KlaveoMotionProvider>
+    <ToastProvider>
+      <KlaveoWebAppInner />
+    </ToastProvider>
+  </KlaveoMotionProvider>
 );

@@ -15,7 +15,12 @@ import {
   VaultKeySession,
 } from "@klaveo/crypto";
 import { KlaveoClient } from "@klaveo/sdk";
-import type { CipherType, DecryptedCipherData, OrgPolicies } from "@klaveo/shared";
+import type {
+  AuthenticatorAccount,
+  CipherType,
+  DecryptedCipherData,
+  OrgPolicies,
+} from "@klaveo/shared";
 import { orgPoliciesSchema } from "@klaveo/shared";
 
 export interface VaultFolder {
@@ -58,6 +63,7 @@ export interface EncryptedLocalVaultRecord {
     keyEnc: string;
     dataEnc: string;
   }>;
+  authenticatorAccounts?: Array<{ id: string; dataEnc: string }>;
 }
 
 const OFFLINE_CACHE_KEY = "klaveo-encrypted-vault-v1";
@@ -122,7 +128,11 @@ export class ClientVaultEngine {
     email: string;
     name: string;
     masterPassword: string;
-  }): Promise<{ folders: VaultFolder[]; ciphers: VaultCipher[] }> {
+  }): Promise<{
+    folders: VaultFolder[];
+    ciphers: VaultCipher[];
+    authenticatorAccounts: AuthenticatorAccount[];
+  }> {
     const kdfParams = createKdfParams({ memoryKiB: 32768, iterations: 3, parallelism: 2 });
     const saltBytes = base64UrlToBytes(kdfParams.salt);
     const { authHash, protectionKey } = await deriveMasterKeys(
@@ -232,8 +242,39 @@ export class ClientVaultEngine {
       },
     ];
 
-    await this.persistEncryptedCache(authHash, defaultFolders, starterCiphers);
-    return { folders: defaultFolders, ciphers: starterCiphers };
+    const starterAuthenticator: AuthenticatorAccount[] = [
+      {
+        id: crypto.randomUUID(),
+        issuer: "Cloudflare",
+        accountName: params.email.toLowerCase(),
+        secret: "NB2HI4DTHIXS653XO4XGM33O",
+        algorithm: "SHA-1",
+        digits: 6,
+        period: 30,
+        pinned: true,
+        linkedCipherId: null,
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: crypto.randomUUID(),
+        issuer: "Google Workspace",
+        accountName: params.email.toLowerCase(),
+        secret: "JBSWY3DPEHPK3PXQ",
+        algorithm: "SHA-1",
+        digits: 6,
+        period: 30,
+        pinned: false,
+        linkedCipherId: null,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+
+    await this.persistEncryptedCache(authHash, defaultFolders, starterCiphers, starterAuthenticator);
+    return {
+      folders: defaultFolders,
+      ciphers: starterCiphers,
+      authenticatorAccounts: starterAuthenticator,
+    };
   }
 
   /**
@@ -244,7 +285,11 @@ export class ClientVaultEngine {
     masterPassword: string;
     twoFactorCode?: string;
     twoFactorMethod?: "totp" | "webauthn" | "recovery";
-  }): Promise<{ folders: VaultFolder[]; ciphers: VaultCipher[] }> {
+  }): Promise<{
+    folders: VaultFolder[];
+    ciphers: VaultCipher[];
+    authenticatorAccounts: AuthenticatorAccount[];
+  }> {
     const cached = loadEncryptedCache();
 
     // 1. Intentar autenticacion remota contra API si esta disponible
@@ -325,8 +370,8 @@ export class ClientVaultEngine {
         }
       }
 
-      await this.persistEncryptedCache(authHash, folders, ciphers);
-      return { folders, ciphers };
+      await this.persistEncryptedCache(authHash, folders, ciphers, []);
+      return { folders, ciphers, authenticatorAccounts: [] };
     } catch (apiErr) {
       // Si el error es una respuesta explicita 401/423 de la API, propagarlo sin fallback
       if (
@@ -401,7 +446,21 @@ export class ClientVaultEngine {
       });
     }
 
-    return { folders, ciphers };
+    const authenticatorAccounts: AuthenticatorAccount[] = [];
+    for (const a of cached.authenticatorAccounts ?? []) {
+      try {
+        const decrypted = await decryptJson<AuthenticatorAccount>(
+          userKey,
+          a.dataEnc,
+          buildCipherAad({ userId: cached.userId, cipherId: a.id, purpose: "totp-account" }),
+        );
+        authenticatorAccounts.push(decrypted);
+      } catch {
+        // Ignorar entradas corruptas
+      }
+    }
+
+    return { folders, ciphers, authenticatorAccounts };
   }
 
   /**
@@ -411,6 +470,7 @@ export class ClientVaultEngine {
     authHashCheck: string,
     folders: VaultFolder[],
     ciphers: VaultCipher[],
+    authenticatorAccounts: AuthenticatorAccount[] = [],
   ): Promise<void> {
     if (!this.currentUser || !this.session.isUnlocked()) return;
     const userKey = this.session.requireUserKey();
@@ -451,6 +511,16 @@ export class ClientVaultEngine {
       });
     }
 
+    const encAuthAccounts = [];
+    for (const acc of authenticatorAccounts) {
+      const dataEnc = await encryptJson(
+        userKey,
+        acc,
+        buildCipherAad({ userId, cipherId: acc.id, purpose: "totp-account" }),
+      );
+      encAuthAccounts.push({ id: acc.id, dataEnc });
+    }
+
     saveEncryptedCache({
       version: 1,
       userId,
@@ -463,6 +533,7 @@ export class ClientVaultEngine {
       protectedPrivateKey: this.currentUser.protectedPrivateKey,
       folders: encFolders,
       ciphers: encCiphers,
+      authenticatorAccounts: encAuthAccounts,
     });
   }
 

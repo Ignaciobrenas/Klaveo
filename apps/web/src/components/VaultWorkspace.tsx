@@ -9,6 +9,7 @@ import {
   Folder,
   FolderPlus,
   Globe,
+  History,
   KeyRound,
   Pencil,
   Plus,
@@ -18,11 +19,11 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import { generatePassword, generateTotp } from "@klaveo/crypto";
+import { generatePassword, generateTotpWithNext } from "@klaveo/crypto";
 import type { CipherType, DecryptedCipherData, Locale } from "@klaveo/shared";
 import { translate } from "@klaveo/shared";
 import {
-  Badge,
+  AnimatedPage,
   Button,
   Dialog,
   EmptyState,
@@ -31,6 +32,7 @@ import {
   SecretText,
   Select,
   Textarea,
+  TotpRing,
 } from "@klaveo/ui";
 import type { VaultCipher, VaultFolder } from "../state/vaultStore.js";
 
@@ -77,7 +79,12 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   const [editingCipher, setEditingCipher] = useState<VaultCipher | null>(null);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
-  const [totpState, setTotpState] = useState<{ code: string; remaining: number } | null>(null);
+  const [totpState, setTotpState] = useState<{
+    code: string;
+    nextCode: string;
+    remaining: number;
+    period: number;
+  } | null>(null);
 
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
     translate(locale, key, params);
@@ -121,8 +128,15 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
     let mounted = true;
     const refresh = async () => {
       try {
-        const res = await generateTotp({ secret });
-        if (mounted) setTotpState({ code: res.code, remaining: res.remainingSeconds });
+        const res = await generateTotpWithNext({ secret });
+        if (mounted) {
+          setTotpState({
+            code: res.code,
+            nextCode: res.nextCode,
+            remaining: res.remainingSeconds,
+            period: res.period,
+          });
+        }
       } catch {
         if (mounted) setTotpState(null);
       }
@@ -276,13 +290,20 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
             filteredCiphers.map((item) => {
               const selected = activeCipher?.id === item.id;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
                   onClick={() => onSelectId(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-card border px-3 py-2.5 text-left transition-all duration-150 cursor-pointer ${
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectId(item.id);
+                    }
+                  }}
+                  className={`group flex w-full items-center gap-3 rounded-card border px-3 py-2.5 text-left transition-all duration-150 cursor-pointer ${
                     selected
-                      ? "bg-raised border-accent/40 shadow-sm"
+                      ? "bg-raised border-accent/45 shadow-sm"
                       : "border-transparent hover:bg-surface hover:border-border"
                   }`}
                 >
@@ -308,7 +329,21 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                         t("vault.typeNote")}
                     </div>
                   </div>
-                </button>
+                  {item.type === "login" && item.data.login?.password && (
+                    <button
+                      type="button"
+                      title={t("vault.copyPassword")}
+                      aria-label={t("vault.copyPassword")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCopySecret(t("vault.password"), item.data.login!.password);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-accent transition-opacity cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    </button>
+                  )}
+                </div>
               );
             })
           )}
@@ -331,7 +366,10 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
             description={t("vault.selectItemDesc")}
           />
         ) : (
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-panel border border-border bg-surface p-6 shadow-panel">
+          <AnimatedPage
+            pageKey={activeCipher.id}
+            className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-panel border border-border bg-surface p-6 shadow-panel"
+          >
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
               <div className="flex items-center gap-3">
                 <div className="flex h-11 w-11 items-center justify-center rounded-card border border-border bg-raised">
@@ -419,22 +457,31 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                     <div>
                       <div className="text-caption">{t("vault.totpLabel")}</div>
                       <div className="mt-0.5 flex items-baseline gap-2.5">
-                        <span className="text-[20px] font-semibold tracking-widest text-accent text-secret">
+                        <span className="text-[22px] font-semibold tracking-widest text-accent text-secret">
                           {totpState.code.slice(0, 3)} {totpState.code.slice(3)}
                         </span>
-                        <Badge variant={totpState.remaining <= 5 ? "warning" : "primary"}>
-                          {totpState.remaining} s
-                        </Badge>
+                        <span className="text-[11px] text-muted text-secret">
+                          {t("auth2fa.nextCode", {
+                            code: `${totpState.nextCode.slice(0, 3)} ${totpState.nextCode.slice(3)}`,
+                          })}
+                        </span>
                       </div>
                     </div>
-                    <Button
-                      size="compact"
-                      variant="secondary"
-                      onClick={() => onCopySecret("TOTP", totpState.code)}
-                    >
-                      <Copy className="h-4 w-4" strokeWidth={1.5} />
-                      {t("common.copy")}
-                    </Button>
+                    <div className="flex items-center gap-2.5">
+                      <TotpRing
+                        remainingSeconds={totpState.remaining}
+                        period={totpState.period}
+                        size={40}
+                      />
+                      <Button
+                        size="compact"
+                        variant="secondary"
+                        onClick={() => onCopySecret("TOTP", totpState.code)}
+                      >
+                        <Copy className="h-4 w-4" strokeWidth={1.5} />
+                        {t("common.copy")}
+                      </Button>
+                    </div>
                   </div>
                 )}
 
@@ -548,13 +595,40 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
               </div>
             )}
 
+            {/* Historial de contraseñas */}
+            {activeCipher.type === "login" &&
+              (activeCipher.data.login?.passwordHistory?.length ?? 0) > 0 && (
+                <div className="rounded-card border border-border bg-bg p-4 flex flex-col gap-2">
+                  <div className="inline-flex items-center gap-2 text-[12px] font-medium text-muted">
+                    <History className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    {t("vault.passwordHistory")} ({activeCipher.data.login!.passwordHistory!.length})
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {activeCipher.data.login!.passwordHistory!.slice(0, 5).map((entry, idx) => (
+                      <SecretText
+                        key={idx}
+                        label={t("vault.changedAt", {
+                          date: new Date(entry.changedAt).toLocaleString(
+                            locale === "en" ? "en-US" : "es-ES",
+                          ),
+                        })}
+                        value={entry.password}
+                        maskedByDefault
+                        locale={locale}
+                        onCopy={(v) => onCopySecret(t("vault.password"), v)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
             <footer className="text-caption pt-2 border-t border-border">
               {t("vault.updatedAt", {
                 date: new Date(activeCipher.updatedAt).toLocaleString(locale === "en" ? "en-US" : "es-ES"),
                 rev: activeCipher.revision,
               })}
             </footer>
-          </div>
+          </AnimatedPage>
         )}
       </section>
 
@@ -564,8 +638,30 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         folders={folders}
         onClose={() => setEditingCipher(null)}
         onSave={(updated) => {
+          // Archivar automaticamente la contraseña anterior en el historial si fue modificada
+          const prev = ciphers.find((c) => c.id === updated.id);
+          let nextData = updated.data;
+          if (
+            prev?.data.login?.password &&
+            updated.data.login?.password &&
+            prev.data.login.password !== updated.data.login.password
+          ) {
+            const history = [
+              { password: prev.data.login.password, changedAt: new Date().toISOString() },
+              ...(prev.data.login.passwordHistory ?? []),
+            ].slice(0, 10);
+            nextData = {
+              ...updated.data,
+              login: {
+                ...updated.data.login,
+                passwordUpdatedAt: new Date().toISOString(),
+                passwordHistory: history,
+              },
+            };
+          }
           onSaveCipher({
             ...updated,
+            data: nextData,
             revision: updated.revision + 1,
             updatedAt: new Date().toISOString(),
           });

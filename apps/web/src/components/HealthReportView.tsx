@@ -7,7 +7,7 @@ import {
   parseHibpRangeResponse,
 } from "@klaveo/crypto";
 import { isInsecureUrl, type Locale, translate } from "@klaveo/shared";
-import { Badge, Banner, Button } from "@klaveo/ui";
+import { Badge, Banner, Button, MotionCard, ScoreGauge } from "@klaveo/ui";
 import type { VaultCipher } from "../state/vaultStore.js";
 
 export const HealthReportView: React.FC<{
@@ -78,6 +78,24 @@ export const HealthReportView: React.FC<{
   };
 
   const exposedItems = activeLogins.filter((c) => (hibpResults[c.id] ?? 0) > 0);
+  const with2faCount = activeLogins.filter((c) => Boolean(c.data.login?.totpSecret)).length;
+  const twoFaCoverage =
+    activeLogins.length > 0 ? Math.round((with2faCount / activeLogins.length) * 100) : 100;
+  const securityScore =
+    activeLogins.length === 0
+      ? 100
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            100 -
+              analysis.weak.length * 14 -
+              analysis.reused.length * 12 -
+              exposedItems.length * 20 -
+              analysis.insecureUrls.length * 8 -
+              Math.round(((100 - twoFaCoverage) * 15) / 100),
+          ),
+        );
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-6">
@@ -94,19 +112,34 @@ export const HealthReportView: React.FC<{
 
       {hibpStatus && <Banner variant="info">{hibpStatus}</Banner>}
 
+      <MotionCard className="p-6 flex flex-wrap items-center justify-between gap-6" interactive={false}>
+        <div className="flex items-center gap-6">
+          <ScoreGauge score={securityScore} label={t("auth2fa.scoreTitle")} size={116} />
+          <div className="flex flex-col gap-1.5">
+            <h2 className="text-[16px] font-semibold text-text">{t("auth2fa.scoreTitle")}</h2>
+            <p className="text-caption max-w-md">{t("health.subtitle", { count: activeLogins.length })}</p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Badge variant={twoFaCoverage >= 70 ? "primary" : "warning"}>
+                {t("auth2fa.score2faCoverage")}: {twoFaCoverage} %
+              </Badge>
+              <Badge variant={analysis.weak.length === 0 ? "primary" : "danger"}>
+                {t("health.weak")}: {analysis.weak.length}
+              </Badge>
+            </div>
+          </div>
+        </div>
+      </MotionCard>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {[
           { label: t("health.weak"), count: analysis.weak.length, icon: AlertTriangle, danger: analysis.weak.length > 0 },
           { label: t("health.reused"), count: analysis.reused.length, icon: KeyRound, danger: analysis.reused.length > 0 },
           { label: t("health.exposed"), count: exposedItems.length, icon: ShieldAlert, danger: exposedItems.length > 0 },
           { label: t("health.insecureUrls"), count: analysis.insecureUrls.length, icon: Globe, danger: analysis.insecureUrls.length > 0 },
-        ].map((card) => {
+        ].map((card, idx) => {
           const Icon = card.icon;
           return (
-            <div
-              key={card.label}
-              className="rounded-panel border border-border bg-surface p-4 shadow-panel flex flex-col gap-2"
-            >
+            <MotionCard key={card.label} index={idx} className="p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between text-muted">
                 <span className="text-[12px]">{card.label}</span>
                 <Icon className="h-4 w-4" strokeWidth={1.5} />
@@ -117,7 +150,7 @@ export const HealthReportView: React.FC<{
                   {card.danger ? t("health.review") : t("health.ok")}
                 </Badge>
               </div>
-            </div>
+            </MotionCard>
           );
         })}
       </div>

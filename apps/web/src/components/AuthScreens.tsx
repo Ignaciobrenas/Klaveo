@@ -1,5 +1,6 @@
 // Pantallas de inicio de sesion (con selector 2FA), registro y desbloqueo de boveda con tema e i18n completo
 import React, { useState } from "react";
+import { motion } from "framer-motion";
 import { KeyRound, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import { type Locale, translate } from "@klaveo/shared";
 import {
@@ -72,14 +73,19 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-10">
+    <div className="flex min-h-screen flex-col items-center justify-center klaveo-ambient px-4 py-10">
       {/* Barra superior discreta con selector de tema e idioma */}
       <div className="mb-5 flex w-full max-w-[432px] items-center justify-between gap-2">
         <LocaleToggle locale={locale} onChange={onLocaleChange} />
         <ThemeToggle theme={theme} onChange={onThemeChange} locale={locale} compact />
       </div>
 
-      <div className="w-full max-w-[432px] rounded-panel border border-border bg-surface p-7 shadow-panel">
+      <motion.div
+        initial={{ opacity: 0, y: 12, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
+        className="w-full max-w-[432px] rounded-panel border border-border klaveo-glass p-7 shadow-elevated"
+      >
         <div className="mb-6 flex items-center justify-between">
           <KlaveoLogo size={26} showWordmark />
           {mode === "unlock" && (
@@ -232,7 +238,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
             </span>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };
