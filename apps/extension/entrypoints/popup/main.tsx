@@ -1,10 +1,12 @@
-// Popup de la extension (360 x 520) con autenticador TOTP, captura QR en pagina, animaciones e i18n completo
+// Popup de la extension (360 x 520) sin datos mockeados: autenticacion real, sync con API, autenticador 2FA y captura QR
 import React, { useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import {
   Copy,
+  ExternalLink,
   KeyRound,
   Lock,
+  LogOut,
   QrCode,
   RefreshCw,
   Search,
@@ -16,7 +18,9 @@ import { generatePassword, generateTotpWithNext } from "@klaveo/crypto";
 import { translate } from "@klaveo/shared";
 import {
   AnimatedPage,
+  Banner,
   Button,
+  Input,
   KlaveoLogo,
   KlaveoMotionProvider,
   LocaleToggle,
@@ -27,13 +31,16 @@ import {
   useTheme,
 } from "@klaveo/ui";
 import type {
+  AuthActionResponse,
   CaptureQrResponse,
   ExtensionCipherEntry,
   ExtensionMessage,
+  ExtensionStatusResponse,
 } from "../../lib/messages";
 import "../style.css";
 
 type PopupTab = "vault" | "generator" | "totp";
+type AuthView = "login" | "register" | "unlock";
 
 interface TotpState {
   code: string;
@@ -49,14 +56,25 @@ function PopupApp() {
     translate(locale, key, params);
 
   const [unlocked, setUnlocked] = useState(false);
-  const [email, setEmail] = useState("ignacio@empresa.es");
+  const [hasAccount, setHasAccount] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [authView, setAuthView] = useState<AuthView>("login");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
   const [masterPassword, setMasterPassword] = useState("");
+  const [twoFactorCode, setTwoFactorCode] = useState("");
+  const [requires2fa, setRequires2fa] = useState(false);
+  const [serverUrl, setServerUrl] = useState("http://localhost:3000");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const [tab, setTab] = useState<PopupTab>("vault");
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<ExtensionCipherEntry[]>([]);
   const [allItems, setAllItems] = useState<ExtensionCipherEntry[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [capturingQr, setCapturingQr] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [generatedPw, setGeneratedPw] = useState(() =>
     generatePassword({ length: 20, uppercase: true, lowercase: true, digits: true, symbols: true }),
   );
@@ -65,10 +83,17 @@ function PopupApp() {
   const loadVaultState = async () => {
     const status = (await browser.runtime.sendMessage({
       type: "GET_STATUS",
-    } satisfies ExtensionMessage)) as { unlocked: boolean; email: string };
+    } satisfies ExtensionMessage)) as ExtensionStatusResponse;
     setUnlocked(status.unlocked);
-    setEmail(status.email);
-    if (status.unlocked) {
+    setHasAccount(status.hasAccount);
+    setConnected(status.connected);
+    setServerUrl(status.serverUrl || "http://localhost:3000");
+    if (status.email) {
+      setEmail(status.email);
+    }
+    if (!status.unlocked) {
+      setAuthView(status.hasAccount ? "unlock" : "login");
+    } else {
       const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
       const res = (await browser.runtime.sendMessage({
         type: "GET_MATCHES_FOR_URL",
@@ -117,15 +142,71 @@ function PopupApp() {
     window.setTimeout(() => setFeedback(null), 2800);
   };
 
-  const handleUnlock = async (e: React.FormEvent) => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!masterPassword.trim()) return;
-    await browser.runtime.sendMessage({
-      type: "UNLOCK_VAULT",
-      masterPassword,
-    } satisfies ExtensionMessage);
+    if (!email.trim() || !masterPassword.trim()) return;
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const res = (await browser.runtime.sendMessage(
+        authView === "register"
+          ? ({
+              type: "REGISTER_VAULT",
+              email: email.trim(),
+              name: name.trim() || email.trim().split("@")[0]!,
+              masterPassword,
+              serverUrl: serverUrl.trim(),
+            } satisfies ExtensionMessage)
+          : ({
+              type: "LOGIN_OR_UNLOCK",
+              email: email.trim(),
+              masterPassword,
+              serverUrl: serverUrl.trim(),
+              twoFactorCode: twoFactorCode.trim() || undefined,
+            } satisfies ExtensionMessage),
+      )) as AuthActionResponse;
+
+      if (!res.ok) {
+        if (res.requires2fa) setRequires2fa(true);
+        setAuthError(res.error || t("auth.wrongPassword"));
+        return;
+      }
+
+      setMasterPassword("");
+      setTwoFactorCode("");
+      setRequires2fa(false);
+      await loadVaultState();
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await browser.runtime.sendMessage({ type: "SIGN_OUT" } satisfies ExtensionMessage);
+    setUnlocked(false);
+    setHasAccount(false);
+    setEmail("");
     setMasterPassword("");
-    await loadVaultState();
+    setAllItems([]);
+    setMatches([]);
+    setAuthView("login");
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      const res = (await browser.runtime.sendMessage({
+        type: "SYNC_VAULT",
+      } satisfies ExtensionMessage)) as { ok: boolean; count: number };
+      if (res.ok) {
+        await loadVaultState();
+        notify(locale === "en" ? "Vault synced." : "Bóveda sincronizada.");
+      } else {
+        notify(locale === "en" ? "Offline encrypted mode." : "Modo local cifrado.");
+      }
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const handleFill = async (entryId: string) => {
@@ -183,7 +264,7 @@ function PopupApp() {
 
   if (!unlocked) {
     return (
-      <div className="klaveo-ambient flex h-full flex-col justify-between p-5 bg-bg">
+      <div className="klaveo-ambient flex h-full flex-col justify-between p-4 bg-bg overflow-y-auto">
         <div>
           <div className="flex items-center justify-between gap-2">
             <KlaveoLogo size={22} showWordmark />
@@ -193,27 +274,130 @@ function PopupApp() {
             </div>
           </div>
 
-          <AnimatedPage className="mt-5 rounded-panel border border-border bg-surface p-4 shadow-panel">
-            <h1 className="text-[17px] font-semibold text-text">{t("auth.unlockTitle")}</h1>
-            <p className="mt-0.5 text-caption">{email}</p>
+          <AnimatedPage className="mt-4 rounded-panel border border-border bg-surface p-4 shadow-panel">
+            <h1 className="text-[16px] font-semibold text-text">
+              {authView === "unlock"
+                ? t("auth.unlockTitle")
+                : authView === "register"
+                  ? t("auth.createAccount")
+                  : t("auth.loginTitle")}
+            </h1>
+            {authView === "unlock" && email && <p className="mt-0.5 text-caption">{email}</p>}
 
-            <form onSubmit={handleUnlock} className="mt-4 flex flex-col gap-3.5">
+            {authError && (
+              <div className="mt-3">
+                <Banner variant="danger">{authError}</Banner>
+              </div>
+            )}
+
+            <form onSubmit={handleAuthSubmit} className="mt-3 flex flex-col gap-3">
+              {authView !== "unlock" && (
+                <Input
+                  compact
+                  label={t("auth.email")}
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="tu@correo.com"
+                  required
+                />
+              )}
+
+              {authView === "register" && (
+                <Input
+                  compact
+                  label={t("vault.name")}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              )}
+
               <PasswordField
                 label={t("auth.masterPassword")}
                 value={masterPassword}
                 onChange={(e) => setMasterPassword(e.target.value)}
-                autoComplete="current-password"
+                autoComplete={authView === "register" ? "new-password" : "current-password"}
                 required
               />
-              <Button type="submit" className="w-full">
-                {t("auth.unlock")}
+
+              {requires2fa && (
+                <Input
+                  compact
+                  label={t("auth.twoFactorCode")}
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value)}
+                  placeholder="123456"
+                  required
+                />
+              )}
+
+              {authView !== "unlock" && (
+                <Input
+                  compact
+                  label={t("ext.serverUrl")}
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                />
+              )}
+
+              <Button type="submit" loading={authLoading} className="w-full">
+                {authView === "unlock"
+                  ? t("auth.unlock")
+                  : authView === "register"
+                    ? t("auth.createAccount")
+                    : t("auth.signIn")}
               </Button>
             </form>
+
+            <div className="mt-3 flex items-center justify-between text-[12px]">
+              {authView === "unlock" ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="text-muted hover:text-text cursor-pointer"
+                >
+                  {t("auth.signOut")}
+                </button>
+              ) : authView === "login" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthView("register");
+                  }}
+                  className="text-accent hover:underline cursor-pointer"
+                >
+                  {t("auth.createAccount")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthView("login");
+                  }}
+                  className="text-accent hover:underline cursor-pointer"
+                >
+                  {t("auth.signIn")}
+                </button>
+              )}
+
+              {hasAccount && authView !== "unlock" && (
+                <button
+                  type="button"
+                  onClick={() => setAuthView("unlock")}
+                  className="text-muted hover:text-text cursor-pointer"
+                >
+                  {t("auth.unlock")}
+                </button>
+              )}
+            </div>
           </AnimatedPage>
         </div>
 
-        <div className="flex items-center justify-between border-t border-border pt-3 text-caption">
-          <span>Zero-knowledge · storage.session</span>
+        <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-caption">
+          <span>Zero-knowledge · AES-256-GCM</span>
           <button
             type="button"
             onClick={() => void browser.runtime.openOptionsPage()}
@@ -228,7 +412,7 @@ function PopupApp() {
 
   return (
     <div className="klaveo-ambient flex h-full flex-col bg-bg">
-      <header className="flex items-center gap-2 border-b border-border bg-surface/95 p-2.5">
+      <header className="flex items-center gap-1.5 border-b border-border bg-surface/95 p-2.5">
         <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
@@ -242,6 +426,17 @@ function PopupApp() {
             className="h-8 w-full rounded-control border border-border bg-bg pl-8 pr-2 text-[13px] text-text placeholder:text-muted"
           />
         </div>
+        {connected && (
+          <button
+            type="button"
+            onClick={() => void handleSync()}
+            aria-label="Sincronizar"
+            title={locale === "en" ? "Sync vault" : "Sincronizar bóveda"}
+            className="flex h-8 w-8 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} strokeWidth={1.5} />
+          </button>
+        )}
         <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
         <button
           type="button"
@@ -253,7 +448,7 @@ function PopupApp() {
           title={t("vault.lock")}
           className="flex h-8 w-8 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text transition-colors cursor-pointer"
         >
-          <Lock className="h-4 w-4" strokeWidth={1.5} />
+          <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
         </button>
       </header>
 
@@ -295,45 +490,74 @@ function PopupApp() {
             </div>
 
             <div>
-              <div className="mb-1.5 text-[12px] font-medium text-muted">{t("ext.allItems")}</div>
-              <div className="divide-y divide-border rounded-card border border-border bg-surface overflow-hidden">
-                {filteredAll.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] hover:bg-raised/60 transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium text-text">{item.data.name}</div>
-                      <div className="truncate text-caption">{item.data.login?.username}</div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={t("vault.copyPassword")}
-                        onClick={() => {
-                          void navigator.clipboard.writeText(item.data.login?.password ?? "");
-                          notify(
-                            t("vault.copiedClipboard", {
-                              label: t("vault.password"),
-                              seconds: 30,
-                            }),
-                          );
-                        }}
-                        className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
-                      >
-                        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      </button>
-                      <Button
-                        size="compact"
-                        variant="secondary"
-                        onClick={() => void handleFill(item.id)}
-                      >
-                        {t("ext.fill")}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+              <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-muted">
+                <span>{t("ext.allItems")}</span>
+                <a
+                  href="http://localhost:5173"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                >
+                  <span>Web</span>
+                  <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                </a>
               </div>
+              {filteredAll.length === 0 ? (
+                <div className="rounded-card border border-border bg-surface px-3 py-5 text-center text-[12px] text-muted">
+                  <p>{t("vault.emptyTitle")}</p>
+                  <p className="mt-1 text-[11px]">{t("vault.emptyFolder")}</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-border rounded-card border border-border bg-surface overflow-hidden">
+                  {filteredAll.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] hover:bg-raised/60 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium text-text">{item.data.name}</div>
+                        <div className="truncate text-caption">{item.data.login?.username}</div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={t("vault.copyPassword")}
+                          onClick={() => {
+                            void navigator.clipboard.writeText(item.data.login?.password ?? "");
+                            notify(
+                              t("vault.copiedClipboard", {
+                                label: t("vault.password"),
+                                seconds: 30,
+                              }),
+                            );
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        </button>
+                        <Button
+                          size="compact"
+                          variant="secondary"
+                          onClick={() => void handleFill(item.id)}
+                        >
+                          {t("ext.fill")}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-danger cursor-pointer"
+              >
+                <LogOut className="h-3 w-3" strokeWidth={1.5} />
+                {t("auth.signOut")}
+              </button>
             </div>
           </AnimatedPage>
         )}
@@ -393,8 +617,9 @@ function PopupApp() {
             </Button>
 
             {totpItems.length === 0 ? (
-              <div className="rounded-card border border-border bg-surface px-3 py-4 text-center text-[12px] text-muted">
-                {t("auth2fa.emptyTitle")}
+              <div className="rounded-card border border-border bg-surface px-3 py-5 text-center text-[12px] text-muted">
+                <p>{t("auth2fa.emptyTitle")}</p>
+                <p className="mt-1 text-[11px]">{t("auth2fa.emptyDesc")}</p>
               </div>
             ) : (
               totpItems.map((item) => {

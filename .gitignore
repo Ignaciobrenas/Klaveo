@@ -12,6 +12,7 @@ coverage/
 .env
 .env.local
 .env.*.local
+.klaveo-dev-store.json
 secrets/
 !secrets/.gitkeep
 

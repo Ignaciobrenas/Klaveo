@@ -283,9 +283,7 @@ export const OrganizationsView: React.FC<{
   onNotify: (msg: string) => void;
 }> = ({ locale, onNotify }) => {
   const [orgName, setOrgName] = useState("");
-  const [orgs, setOrgs] = useState([
-    { id: "org-demo-1", name: "Klaveo Operations SL", collections: 4 },
-  ]);
+  const [orgs, setOrgs] = useState<Array<{ id: string; name: string; collections: number }>>([]);
   const [emergencyEmail, setEmergencyEmail] = useState("");
   const [contacts, setContacts] = useState<Array<{ email: string; waitDays: number }>>([]);
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>

@@ -6,17 +6,19 @@ import { LOCAL_STORAGE_KEYS, SESSION_STORAGE_KEYS } from "./messages.js";
 import { extractOtpUrisFromText } from "./qr-capture.js";
 
 describe("Extension Klaveo — Constantes, ajustes y captura 2FA", () => {
-  it("define claves separadas para almacenamiento de sesion y local", () => {
+  it("define claves separadas para almacenamiento de sesion y local cifrado", () => {
     expect(SESSION_STORAGE_KEYS.UNLOCKED).not.toBe(LOCAL_STORAGE_KEYS.SETTINGS);
+    expect(LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT).toContain("encrypted");
     const settings = migrateExtensionSettings({ lockTimeoutMinutes: 5, copyTotpAfterAutofill: true });
     expect(settings.lockTimeoutMinutes).toBe(5);
     expect(settings.autofillOnPageLoad).toBe(false);
     expect(settings.defaultUriMatch).toBe("domain");
+    expect(settings.serverUrl).toBe("http://localhost:3000");
   });
 
   it("extrae URIs otpauth y otpauth-migration de texto decodificado por QR", () => {
     const sample =
-      "otpauth://totp/GitHub:ignacio%40empresa.es?secret=JBSWY3DPEHPK3PXP&issuer=GitHub";
+      "otpauth://totp/GitHub:usuario%40ejemplo.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub";
     const uris = extractOtpUrisFromText(`QR detectado: ${sample}`);
     expect(uris).toEqual([sample]);
 

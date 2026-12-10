@@ -1,7 +1,27 @@
-// Service worker / background sin estado en memoria volatil (usa storage.session y alarms)
-import { generatePassword, generateTotp, parseAnyOtpAuthInput } from "@klaveo/crypto";
-import { matchUri, migrateExtensionSettings } from "@klaveo/shared";
+// Service worker / background zero-knowledge sin datos mockeados (cifrado real AES-256-GCM + sync API)
 import {
+  base64UrlToBytes,
+  buildCipherAad,
+  bytesToBase64Url,
+  createCipherKey,
+  createKdfParams,
+  decryptBytes,
+  decryptJson,
+  deriveMasterKeys,
+  encryptJson,
+  generatePassword,
+  generateProtectedUserKey,
+  generateTotp,
+  generateUserRsaKeyPair,
+  importSymmetricKey,
+  type KdfParams,
+  parseAnyOtpAuthInput,
+  unwrapCipherKey,
+} from "@klaveo/crypto";
+import { KlaveoClient } from "@klaveo/sdk";
+import { type DecryptedCipherData, matchUri, migrateExtensionSettings } from "@klaveo/shared";
+import {
+  type AuthActionResponse,
   type CaptureQrResponse,
   type ExtensionCipherEntry,
   type ExtensionMessage,
@@ -11,59 +31,34 @@ import {
 
 const LOCK_ALARM_NAME = "klaveo-auto-lock";
 
-const DEMO_EXTENSION_ITEMS: ExtensionCipherEntry[] = [
-  {
-    id: "ext-1",
-    type: "login",
-    favorite: true,
-    data: {
-      name: "GitHub",
-      notes: "Cuenta de organizacion",
-      customFields: [],
-      login: {
-        username: "ignacio@empresa.es",
-        password: "Abeto#Esmeralda9-Bosque!",
-        totpSecret: "JBSWY3DPEHPK3PXP",
-        uris: [{ uri: "https://github.com", match: "domain" }],
-      },
-    },
-  },
-  {
-    id: "ext-2",
-    type: "login",
-    favorite: true,
-    data: {
-      name: "AWS Consola",
-      notes: "Acceso IAM produccion",
-      customFields: [],
-      login: {
-        username: "admin@empresa.es",
-        password: "Pino!Cuarzo48-Selva26",
-        totpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
-        uris: [{ uri: "https://console.aws.amazon.com", match: "domain" }],
-      },
-    },
-  },
-  {
-    id: "ext-3",
-    type: "login",
-    favorite: false,
-    data: {
-      name: "Figma",
-      notes: "Equipo de diseno",
-      customFields: [],
-      login: {
-        username: "diseno@empresa.es",
-        password: "Musgo-Salvia7-Menta!",
-        uris: [{ uri: "https://www.figma.com", match: "domain" }],
-      },
-    },
-  },
-];
+interface EncryptedExtensionVault {
+  version: 1;
+  userId: string;
+  email: string;
+  name: string;
+  kdfParams: KdfParams;
+  authHashCheck: string;
+  protectedUserKey: string;
+  publicKey: string;
+  protectedPrivateKey: string;
+  ciphers: Array<{
+    id: string;
+    type: ExtensionCipherEntry["type"];
+    favorite: boolean;
+    keyEnc: string;
+    dataEnc: string;
+  }>;
+}
 
 async function getSettings() {
   const stored = await browser.storage.local.get(LOCAL_STORAGE_KEYS.SETTINGS);
   return migrateExtensionSettings(stored[LOCAL_STORAGE_KEYS.SETTINGS]);
+}
+
+async function getEncryptedVault(): Promise<EncryptedExtensionVault | null> {
+  const stored = await browser.storage.local.get(LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT);
+  const raw = stored[LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT] as EncryptedExtensionVault | undefined;
+  return raw && raw.version === 1 ? raw : null;
 }
 
 async function scheduleAutoLock(): Promise<void> {
@@ -80,15 +75,191 @@ async function lockVaultNow(): Promise<void> {
   await browser.storage.session.set({
     [SESSION_STORAGE_KEYS.UNLOCKED]: false,
     [SESSION_STORAGE_KEYS.ITEMS]: [],
+    [SESSION_STORAGE_KEYS.USER_KEY_B64]: null,
+    [SESSION_STORAGE_KEYS.USER_ID]: null,
+    [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: null,
+    [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: null,
+    [SESSION_STORAGE_KEYS.CONNECTED]: false,
   });
   await browser.action.setBadgeText({ text: "" });
 }
 
 /**
+ * Cifra todos los elementos con AES-256-GCM + AAD y guarda unicamente la instantanea cifrada en storage.local.
+ */
+async function persistEncryptedVault(
+  meta: Omit<EncryptedExtensionVault, "version" | "ciphers">,
+  userKey: CryptoKey,
+  items: ExtensionCipherEntry[],
+): Promise<void> {
+  const encCiphers: EncryptedExtensionVault["ciphers"] = [];
+  for (const item of items) {
+    const { cipherKey, wrappedCipherKey } = await createCipherKey(userKey, {
+      userId: meta.userId,
+      cipherId: item.id,
+    });
+    const dataEnc = await encryptJson(
+      cipherKey,
+      item.data,
+      buildCipherAad({ userId: meta.userId, cipherId: item.id, purpose: "cipher-data" }),
+    );
+    encCiphers.push({
+      id: item.id,
+      type: item.type,
+      favorite: item.favorite,
+      keyEnc: wrappedCipherKey,
+      dataEnc,
+    });
+  }
+
+  const record: EncryptedExtensionVault = {
+    version: 1,
+    ...meta,
+    ciphers: encCiphers,
+  };
+  await browser.storage.local.set({
+    [LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT]: record,
+    [LOCAL_STORAGE_KEYS.USER_EMAIL]: meta.email,
+  });
+}
+
+/**
+ * Descifra una lista de elementos cifrados recibidos del servidor o de la cache local.
+ */
+async function decryptCipherList(
+  userId: string,
+  userKey: CryptoKey,
+  rawList: Array<{
+    id: string;
+    type: ExtensionCipherEntry["type"];
+    favorite: boolean;
+    deletedAt?: string | null;
+    keyEnc: string;
+    dataEnc: string;
+  }>,
+): Promise<ExtensionCipherEntry[]> {
+  const out: ExtensionCipherEntry[] = [];
+  for (const c of rawList) {
+    if (c.deletedAt) continue;
+    try {
+      const itemKey = await unwrapCipherKey(userKey, c.keyEnc, {
+        userId,
+        cipherId: c.id,
+      });
+      const data = await decryptJson<DecryptedCipherData>(
+        itemKey,
+        c.dataEnc,
+        buildCipherAad({ userId, cipherId: c.id, purpose: "cipher-data" }),
+      );
+      out.push({
+        id: c.id,
+        type: c.type,
+        favorite: c.favorite,
+        data,
+      });
+    } catch {
+      // Omitir entradas cifradas con otra clave de organizacion
+    }
+  }
+  return out;
+}
+
+/**
+ * Persiste una actualizacion de elementos en sesion, cache cifrada local y API remota si esta conectada.
+ */
+async function saveUpdatedItemsAndPush(
+  items: ExtensionCipherEntry[],
+  changedEntry?: { entry: ExtensionCipherEntry; isNew: boolean },
+): Promise<void> {
+  const sess = await browser.storage.session.get([
+    SESSION_STORAGE_KEYS.UNLOCKED,
+    SESSION_STORAGE_KEYS.USER_KEY_B64,
+    SESSION_STORAGE_KEYS.USER_ID,
+    SESSION_STORAGE_KEYS.ACCESS_TOKEN,
+    SESSION_STORAGE_KEYS.REFRESH_TOKEN,
+    SESSION_STORAGE_KEYS.CONNECTED,
+  ]);
+  const userKeyB64 = sess[SESSION_STORAGE_KEYS.USER_KEY_B64] as string | undefined;
+  const userId = sess[SESSION_STORAGE_KEYS.USER_ID] as string | undefined;
+
+  if (sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+    await browser.storage.session.set({ [SESSION_STORAGE_KEYS.ITEMS]: items });
+  }
+
+  if (!userKeyB64 || !userId) return;
+  const userKey = await importSymmetricKey(base64UrlToBytes(userKeyB64), false);
+
+  const existingVault = await getEncryptedVault();
+  if (existingVault && existingVault.userId === userId) {
+    await persistEncryptedVault(
+      {
+        userId: existingVault.userId,
+        email: existingVault.email,
+        name: existingVault.name,
+        kdfParams: existingVault.kdfParams,
+        authHashCheck: existingVault.authHashCheck,
+        protectedUserKey: existingVault.protectedUserKey,
+        publicKey: existingVault.publicKey,
+        protectedPrivateKey: existingVault.protectedPrivateKey,
+      },
+      userKey,
+      items,
+    );
+  }
+
+  // Sincronizar el elemento cifrado con la API remota si hay token activo
+  const accessToken = sess[SESSION_STORAGE_KEYS.ACCESS_TOKEN] as string | undefined;
+  const refreshToken = sess[SESSION_STORAGE_KEYS.REFRESH_TOKEN] as string | undefined;
+  if (changedEntry && accessToken && sess[SESSION_STORAGE_KEYS.CONNECTED]) {
+    try {
+      const settings = await getSettings();
+      const client = new KlaveoClient({ baseUrl: settings.serverUrl });
+      client.setTokens(accessToken, refreshToken ?? null);
+
+      const { cipherKey, wrappedCipherKey } = await createCipherKey(userKey, {
+        userId,
+        cipherId: changedEntry.entry.id,
+      });
+      const dataEnc = await encryptJson(
+        cipherKey,
+        changedEntry.entry.data,
+        buildCipherAad({ userId, cipherId: changedEntry.entry.id, purpose: "cipher-data" }),
+      );
+
+      if (changedEntry.isNew) {
+        await client.createCipher({
+          id: changedEntry.entry.id,
+          type: changedEntry.entry.type,
+          favorite: changedEntry.entry.favorite,
+          keyEnc: wrappedCipherKey,
+          dataEnc,
+        });
+      } else {
+        await client.updateCipher(changedEntry.entry.id, {
+          keyEnc: wrappedCipherKey,
+          dataEnc,
+          favorite: changedEntry.entry.favorite,
+        });
+      }
+    } catch {
+      // Conservar guardado cifrado local si el servidor no responde
+    }
+  }
+}
+
+/**
  * Solicita al content script el escaneo de codigos QR 2FA en la pestana indicada
- * y guarda las cuentas detectadas en el almacenamiento cifrado local y de sesion.
+ * y guarda las cuentas detectadas cifradas en la boveda real del usuario.
  */
 async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<CaptureQrResponse> {
+  const sess = await browser.storage.session.get([
+    SESSION_STORAGE_KEYS.UNLOCKED,
+    SESSION_STORAGE_KEYS.ITEMS,
+  ]);
+  if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+    return { ok: false, captured: 0, names: [] };
+  }
+
   let scanRes: { uris?: string[] } | undefined;
   try {
     scanRes = (await browser.tabs.sendMessage(tabId, {
@@ -115,13 +286,7 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
     return { ok: true, captured: 0, names: [] };
   }
 
-  const [loc, sess] = await Promise.all([
-    browser.storage.local.get(LOCAL_STORAGE_KEYS.VAULT_ITEMS),
-    browser.storage.session.get([SESSION_STORAGE_KEYS.UNLOCKED, SESSION_STORAGE_KEYS.ITEMS]),
-  ]);
-
-  const currentItems = ((loc[LOCAL_STORAGE_KEYS.VAULT_ITEMS] as ExtensionCipherEntry[] | undefined) ??
-    DEMO_EXTENSION_ITEMS).slice();
+  const currentItems = ((sess[SESSION_STORAGE_KEYS.ITEMS] as ExtensionCipherEntry[] | undefined) ?? []).slice();
   const names: string[] = [];
 
   for (const acc of parsedAccounts) {
@@ -129,7 +294,6 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
     const cleanAccount = acc.label.includes(":") ? acc.label.split(":").slice(1).join(":") : acc.label;
     names.push(cleanIssuer);
 
-    // Si existe un acceso para el mismo sitio o nombre sin TOTP, actualizarlo; si no, anadir uno nuevo
     const existingIdx = currentItems.findIndex(
       (it) =>
         it.data.login &&
@@ -139,7 +303,7 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
 
     if (existingIdx >= 0 && currentItems[existingIdx]?.data.login) {
       const target = currentItems[existingIdx]!;
-      currentItems[existingIdx] = {
+      const updatedEntry: ExtensionCipherEntry = {
         ...target,
         data: {
           ...target.data,
@@ -149,8 +313,10 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
           },
         },
       };
+      currentItems[existingIdx] = updatedEntry;
+      await saveUpdatedItemsAndPush(currentItems, { entry: updatedEntry, isNew: false });
     } else {
-      currentItems.unshift({
+      const createdEntry: ExtensionCipherEntry = {
         id: crypto.randomUUID(),
         type: "login",
         favorite: false,
@@ -165,13 +331,10 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
             uris: tabUrl ? [{ uri: tabUrl, match: "domain" }] : [],
           },
         },
-      });
+      };
+      currentItems.unshift(createdEntry);
+      await saveUpdatedItemsAndPush(currentItems, { entry: createdEntry, isNew: true });
     }
-  }
-
-  await browser.storage.local.set({ [LOCAL_STORAGE_KEYS.VAULT_ITEMS]: currentItems });
-  if (sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
-    await browser.storage.session.set({ [SESSION_STORAGE_KEYS.ITEMS]: currentItems });
   }
 
   return { ok: true, captured: parsedAccounts.length, names };
@@ -179,14 +342,6 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
 
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(async () => {
-    const existing = await browser.storage.local.get(LOCAL_STORAGE_KEYS.VAULT_ITEMS);
-    if (!existing[LOCAL_STORAGE_KEYS.VAULT_ITEMS]) {
-      await browser.storage.local.set({
-        [LOCAL_STORAGE_KEYS.VAULT_ITEMS]: DEMO_EXTENSION_ITEMS,
-        [LOCAL_STORAGE_KEYS.USER_EMAIL]: "ignacio@empresa.es",
-      });
-    }
-
     await browser.contextMenus.removeAll();
     browser.contextMenus.create({
       id: "klaveo-fill",
@@ -205,14 +360,12 @@ export default defineBackground(() => {
     });
   });
 
-  // Bloqueo por alarma de inactividad
   browser.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name === LOCK_ALARM_NAME) {
       await lockVaultNow();
     }
   });
 
-  // Bloqueo al suspender o bloquear el equipo
   browser.idle.onStateChanged.addListener(async (state) => {
     if (state === "locked") {
       const settings = await getSettings();
@@ -222,11 +375,18 @@ export default defineBackground(() => {
     }
   });
 
-  // Menu contextual con confirmacion visual en la pestana activa
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     if (!tab?.id || !tab.url) return;
 
     if (info.menuItemId === "klaveo-capture-qr") {
+      const sess = await browser.storage.session.get(SESSION_STORAGE_KEYS.UNLOCKED);
+      if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+        await browser.tabs.sendMessage(tab.id, {
+          type: "SHOW_TOAST",
+          message: "Desbloquea Klaveo desde la barra para guardar códigos QR 2FA.",
+        } satisfies ExtensionMessage);
+        return;
+      }
       const res = await captureQrFromTab(tab.id, tab.url);
       await browser.tabs.sendMessage(tab.id, {
         type: "SHOW_TOAST",
@@ -288,39 +448,328 @@ export default defineBackground(() => {
     }
   });
 
-  // Manejador asincrono tipado de mensajes
   browser.runtime.onMessage.addListener((rawMsg: unknown, _sender, sendResponse) => {
     const message = rawMsg as ExtensionMessage;
     (async () => {
       if (message.type === "GET_STATUS") {
-        const [sess, loc] = await Promise.all([
-          browser.storage.session.get([SESSION_STORAGE_KEYS.UNLOCKED, SESSION_STORAGE_KEYS.ITEMS]),
-          browser.storage.local.get(LOCAL_STORAGE_KEYS.USER_EMAIL),
+        const [sess, vault, settings] = await Promise.all([
+          browser.storage.session.get([
+            SESSION_STORAGE_KEYS.UNLOCKED,
+            SESSION_STORAGE_KEYS.ITEMS,
+            SESSION_STORAGE_KEYS.CONNECTED,
+          ]),
+          getEncryptedVault(),
+          getSettings(),
         ]);
         const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
         sendResponse({
           unlocked: Boolean(sess[SESSION_STORAGE_KEYS.UNLOCKED]),
-          email: (loc[LOCAL_STORAGE_KEYS.USER_EMAIL] as string) || "ignacio@empresa.es",
+          hasAccount: Boolean(vault),
+          email: vault?.email ?? "",
           itemCount: items.length,
+          serverUrl: settings.serverUrl,
+          connected: Boolean(sess[SESSION_STORAGE_KEYS.CONNECTED]),
         });
         return;
       }
 
-      if (message.type === "UNLOCK_VAULT") {
-        const loc = await browser.storage.local.get(LOCAL_STORAGE_KEYS.VAULT_ITEMS);
-        const items = (loc[LOCAL_STORAGE_KEYS.VAULT_ITEMS] ?? DEMO_EXTENSION_ITEMS) as ExtensionCipherEntry[];
-        await browser.storage.session.set({
-          [SESSION_STORAGE_KEYS.UNLOCKED]: true,
-          [SESSION_STORAGE_KEYS.ITEMS]: items,
-        });
-        await scheduleAutoLock();
-        sendResponse({ unlocked: true, count: items.length });
+      if (message.type === "REGISTER_VAULT") {
+        try {
+          const settings = await getSettings();
+          const serverUrl = (message.serverUrl?.trim() || settings.serverUrl).replace(/\/+$/, "");
+          if (serverUrl !== settings.serverUrl) {
+            await browser.storage.local.set({
+              [LOCAL_STORAGE_KEYS.SETTINGS]: migrateExtensionSettings({ ...settings, serverUrl }),
+            });
+          }
+
+          const kdfParams = createKdfParams({ memoryKiB: 32768, iterations: 3, parallelism: 2 });
+          const { authHash, protectionKey } = await deriveMasterKeys(
+            message.masterPassword,
+            base64UrlToBytes(kdfParams.salt),
+            kdfParams,
+          );
+
+          let userId: string = crypto.randomUUID();
+          const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey, userId);
+          const rawUserKeyBytes = await decryptBytes(
+            protectionKey,
+            protectedUserKey,
+            buildCipherAad({ userId, purpose: "user-key" }),
+          );
+          const rsa = await generateUserRsaKeyPair(userKey, userId, 2048);
+
+          let accessToken: string | null = null;
+          let refreshToken: string | null = null;
+          let connected = false;
+
+          try {
+            const client = new KlaveoClient({ baseUrl: serverUrl });
+            const res = await client.register({
+              email: message.email.trim().toLowerCase(),
+              name: message.name.trim(),
+              authHash,
+              kdfParams,
+              protectedUserKey,
+              publicKey: rsa.publicKeySpki,
+              protectedPrivateKey: rsa.protectedPrivateKey,
+              deviceName: "Extensión Klaveo",
+              deviceType: "extension_chrome",
+            });
+            userId = res.user.id;
+            accessToken = res.accessToken;
+            refreshToken = res.refreshToken ?? null;
+            connected = true;
+          } catch (apiErr) {
+            const errInfo = apiErr as { statusCode?: number; message?: string };
+            if (typeof errInfo?.statusCode === "number" && errInfo.statusCode < 500) {
+              sendResponse({
+                ok: false,
+                error: errInfo.message || "No se pudo crear la cuenta.",
+              } satisfies AuthActionResponse);
+              return;
+            }
+          }
+
+          const cleanEmail = message.email.trim().toLowerCase();
+          await persistEncryptedVault(
+            {
+              userId,
+              email: cleanEmail,
+              name: message.name.trim() || cleanEmail.split("@")[0]!,
+              kdfParams,
+              authHashCheck: authHash,
+              protectedUserKey,
+              publicKey: rsa.publicKeySpki,
+              protectedPrivateKey: rsa.protectedPrivateKey,
+            },
+            userKey,
+            [],
+          );
+
+          await browser.storage.session.set({
+            [SESSION_STORAGE_KEYS.UNLOCKED]: true,
+            [SESSION_STORAGE_KEYS.ITEMS]: [],
+            [SESSION_STORAGE_KEYS.USER_KEY_B64]: bytesToBase64Url(rawUserKeyBytes),
+            [SESSION_STORAGE_KEYS.USER_ID]: userId,
+            [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: accessToken,
+            [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: refreshToken,
+            [SESSION_STORAGE_KEYS.CONNECTED]: connected,
+          });
+          await scheduleAutoLock();
+
+          sendResponse({
+            ok: true,
+            unlocked: true,
+            count: 0,
+            connected,
+          } satisfies AuthActionResponse);
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: (err as Error).message || "Error al crear la bóveda.",
+          } satisfies AuthActionResponse);
+        }
+        return;
+      }
+
+      if (message.type === "LOGIN_OR_UNLOCK") {
+        try {
+          const settings = await getSettings();
+          const serverUrl = (message.serverUrl?.trim() || settings.serverUrl).replace(/\/+$/, "");
+          if (serverUrl !== settings.serverUrl) {
+            await browser.storage.local.set({
+              [LOCAL_STORAGE_KEYS.SETTINGS]: migrateExtensionSettings({ ...settings, serverUrl }),
+            });
+          }
+
+          const cleanEmail = message.email.trim().toLowerCase();
+          const cachedVault = await getEncryptedVault();
+
+          // 1. Intentar autenticacion y sincronizacion en vivo contra la API Klaveo
+          try {
+            const client = new KlaveoClient({ baseUrl: serverUrl });
+            const pre = await client.prelogin(cleanEmail);
+            const { authHash, protectionKey } = await deriveMasterKeys(
+              message.masterPassword,
+              base64UrlToBytes(pre.kdfParams.salt),
+              pre.kdfParams,
+            );
+            const loginRes = await client.login({
+              email: cleanEmail,
+              authHash,
+              twoFactorCode: message.twoFactorCode,
+              twoFactorMethod: message.twoFactorCode ? "totp" : undefined,
+              deviceName: "Extensión Klaveo",
+              deviceType: "extension_chrome",
+            });
+
+            const rawUserKeyBytes = await decryptBytes(
+              protectionKey,
+              loginRes.user.protectedUserKey,
+              buildCipherAad({ userId: loginRes.user.id, purpose: "user-key" }),
+            ).catch(() => decryptBytes(protectionKey, loginRes.user.protectedUserKey));
+            const userKey = await importSymmetricKey(rawUserKeyBytes, false);
+
+            const synced = await client.sync();
+            const items = await decryptCipherList(loginRes.user.id, userKey, synced.ciphers);
+
+            await persistEncryptedVault(
+              {
+                userId: loginRes.user.id,
+                email: loginRes.user.email,
+                name: loginRes.user.name ?? loginRes.user.email.split("@")[0]!,
+                kdfParams: loginRes.user.kdfParams,
+                authHashCheck: authHash,
+                protectedUserKey: loginRes.user.protectedUserKey,
+                publicKey: loginRes.user.publicKey,
+                protectedPrivateKey: loginRes.user.protectedPrivateKey,
+              },
+              userKey,
+              items,
+            );
+
+            await browser.storage.session.set({
+              [SESSION_STORAGE_KEYS.UNLOCKED]: true,
+              [SESSION_STORAGE_KEYS.ITEMS]: items,
+              [SESSION_STORAGE_KEYS.USER_KEY_B64]: bytesToBase64Url(rawUserKeyBytes),
+              [SESSION_STORAGE_KEYS.USER_ID]: loginRes.user.id,
+              [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: loginRes.accessToken,
+              [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: loginRes.refreshToken ?? null,
+              [SESSION_STORAGE_KEYS.CONNECTED]: true,
+            });
+            await scheduleAutoLock();
+
+            sendResponse({
+              ok: true,
+              unlocked: true,
+              count: items.length,
+              connected: true,
+            } satisfies AuthActionResponse);
+            return;
+          } catch (apiErr) {
+            const errObj = apiErr as { statusCode?: number; code?: string; message?: string };
+            if (errObj.code === "AUTH_2FA_REQUIRED") {
+              sendResponse({
+                ok: false,
+                requires2fa: true,
+                error: errObj.message || "Se requiere código 2FA.",
+              } satisfies AuthActionResponse);
+              return;
+            }
+            if (errObj.statusCode && errObj.statusCode < 500) {
+              // Si el servidor respondio 401/403 pero existe copia local offline del mismo usuario, permitir solo si coincide hash local
+              if (!cachedVault || cachedVault.email.toLowerCase() !== cleanEmail) {
+                sendResponse({
+                  ok: false,
+                  error: errObj.message || "Credenciales incorrectas.",
+                } satisfies AuthActionResponse);
+                return;
+              }
+            }
+          }
+
+          // 2. Desbloqueo offline sobre la boveda cifrada local real
+          if (!cachedVault || cachedVault.email.toLowerCase() !== cleanEmail) {
+            sendResponse({
+              ok: false,
+              error: "No existe una cuenta con ese correo. Crea una cuenta nueva o revisa la URL del servidor.",
+            } satisfies AuthActionResponse);
+            return;
+          }
+
+          const { authHash, protectionKey } = await deriveMasterKeys(
+            message.masterPassword,
+            base64UrlToBytes(cachedVault.kdfParams.salt),
+            cachedVault.kdfParams,
+          );
+          if (authHash !== cachedVault.authHashCheck) {
+            sendResponse({
+              ok: false,
+              error: "La contraseña maestra no es correcta.",
+            } satisfies AuthActionResponse);
+            return;
+          }
+
+          const rawUserKeyBytes = await decryptBytes(
+            protectionKey,
+            cachedVault.protectedUserKey,
+            buildCipherAad({ userId: cachedVault.userId, purpose: "user-key" }),
+          ).catch(() => decryptBytes(protectionKey, cachedVault.protectedUserKey));
+          const userKey = await importSymmetricKey(rawUserKeyBytes, false);
+
+          const items = await decryptCipherList(cachedVault.userId, userKey, cachedVault.ciphers);
+
+          await browser.storage.session.set({
+            [SESSION_STORAGE_KEYS.UNLOCKED]: true,
+            [SESSION_STORAGE_KEYS.ITEMS]: items,
+            [SESSION_STORAGE_KEYS.USER_KEY_B64]: bytesToBase64Url(rawUserKeyBytes),
+            [SESSION_STORAGE_KEYS.USER_ID]: cachedVault.userId,
+            [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: null,
+            [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: null,
+            [SESSION_STORAGE_KEYS.CONNECTED]: false,
+          });
+          await scheduleAutoLock();
+
+          sendResponse({
+            ok: true,
+            unlocked: true,
+            count: items.length,
+            connected: false,
+          } satisfies AuthActionResponse);
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: (err as Error).message || "No se pudo desbloquear la bóveda.",
+          } satisfies AuthActionResponse);
+        }
+        return;
+      }
+
+      if (message.type === "SYNC_VAULT") {
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.USER_KEY_B64,
+          SESSION_STORAGE_KEYS.USER_ID,
+          SESSION_STORAGE_KEYS.ACCESS_TOKEN,
+          SESSION_STORAGE_KEYS.REFRESH_TOKEN,
+        ]);
+        const accessToken = sess[SESSION_STORAGE_KEYS.ACCESS_TOKEN] as string | undefined;
+        const userKeyB64 = sess[SESSION_STORAGE_KEYS.USER_KEY_B64] as string | undefined;
+        const userId = sess[SESSION_STORAGE_KEYS.USER_ID] as string | undefined;
+
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED] || !accessToken || !userKeyB64 || !userId) {
+          sendResponse({ ok: false, count: 0 });
+          return;
+        }
+        try {
+          const settings = await getSettings();
+          const client = new KlaveoClient({ baseUrl: settings.serverUrl });
+          client.setTokens(accessToken, (sess[SESSION_STORAGE_KEYS.REFRESH_TOKEN] as string | undefined) ?? null);
+          const synced = await client.sync();
+          const userKey = await importSymmetricKey(base64UrlToBytes(userKeyB64), false);
+          const items = await decryptCipherList(userId, userKey, synced.ciphers);
+          await saveUpdatedItemsAndPush(items);
+          sendResponse({ ok: true, count: items.length });
+        } catch {
+          sendResponse({ ok: false, count: 0 });
+        }
         return;
       }
 
       if (message.type === "LOCK_VAULT") {
         await lockVaultNow();
         sendResponse({ unlocked: false });
+        return;
+      }
+
+      if (message.type === "SIGN_OUT") {
+        await lockVaultNow();
+        await browser.storage.local.remove([
+          LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT,
+          LOCAL_STORAGE_KEYS.USER_EMAIL,
+        ]);
+        sendResponse({ ok: true });
         return;
       }
 
@@ -404,8 +853,15 @@ export default defineBackground(() => {
       }
 
       if (message.type === "SAVE_DETECTED_LOGIN") {
-        const loc = await browser.storage.local.get(LOCAL_STORAGE_KEYS.VAULT_ITEMS);
-        const items = (loc[LOCAL_STORAGE_KEYS.VAULT_ITEMS] ?? []) as ExtensionCipherEntry[];
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ saved: false });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
         const host = new URL(message.url).hostname;
         const next: ExtensionCipherEntry = {
           id: crypto.randomUUID(),
@@ -423,8 +879,7 @@ export default defineBackground(() => {
           },
         };
         const updated = [next, ...items];
-        await browser.storage.local.set({ [LOCAL_STORAGE_KEYS.VAULT_ITEMS]: updated });
-        await browser.storage.session.set({ [SESSION_STORAGE_KEYS.ITEMS]: updated });
+        await saveUpdatedItemsAndPush(updated, { entry: next, isNew: true });
         sendResponse({ saved: true, id: next.id });
         return;
       }

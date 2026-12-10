@@ -178,102 +178,16 @@ export class ClientVaultEngine {
 
     this.session.unlock({ userKey, privateKey: rsa.privateKey });
 
-    // Crear carpetas iniciales y elementos de ejemplo cifrados de extremo a extremo
-    const defaultFolders: VaultFolder[] = [
-      { id: crypto.randomUUID(), name: "Personal" },
-      { id: crypto.randomUUID(), name: "Infraestructura" },
-    ];
-    const starterCiphers: VaultCipher[] = [
-      {
-        id: crypto.randomUUID(),
-        type: "login",
-        folderId: defaultFolders[1]!.id,
-        orgId: null,
-        favorite: true,
-        deletedAt: null,
-        revision: 1,
-        updatedAt: new Date().toISOString(),
-        data: {
-          name: "GitHub",
-          notes: "Cuenta corporativa principal de repositorios.",
-          customFields: [{ name: "Entorno", value: "Produccion", type: "text" }],
-          login: {
-            username: params.email.toLowerCase(),
-            password: "Abeto#Esmeralda9-Bosque!",
-            totpSecret: "JBSWY3DPEHPK3PXP",
-            uris: [{ uri: "https://github.com", match: "domain" }],
-          },
-        },
-      },
-      {
-        id: crypto.randomUUID(),
-        type: "login",
-        folderId: defaultFolders[1]!.id,
-        orgId: null,
-        favorite: false,
-        deletedAt: null,
-        revision: 1,
-        updatedAt: new Date().toISOString(),
-        data: {
-          name: "AWS Consola",
-          notes: "Acceso IAM de administracion en region eu-west-1.",
-          customFields: [],
-          login: {
-            username: "admin@empresa.es",
-            password: "Pino!Cuarzo48-Selva26",
-            uris: [{ uri: "https://console.aws.amazon.com", match: "domain" }],
-          },
-        },
-      },
-      {
-        id: crypto.randomUUID(),
-        type: "note",
-        folderId: defaultFolders[0]!.id,
-        orgId: null,
-        favorite: false,
-        deletedAt: null,
-        revision: 1,
-        updatedAt: new Date().toISOString(),
-        data: {
-          name: "Codigos de respaldo VPN",
-          notes: "WireGuard EU-Central\nClave publica gateway: wg_92a8c1f0...",
-          customFields: [],
-        },
-      },
-    ];
+    // Boveda inicialmente vacia sin datos ficticios ni de demostracion
+    const emptyFolders: VaultFolder[] = [];
+    const emptyCiphers: VaultCipher[] = [];
+    const emptyAuthenticator: AuthenticatorAccount[] = [];
 
-    const starterAuthenticator: AuthenticatorAccount[] = [
-      {
-        id: crypto.randomUUID(),
-        issuer: "Cloudflare",
-        accountName: params.email.toLowerCase(),
-        secret: "NB2HI4DTHIXS653XO4XGM33O",
-        algorithm: "SHA-1",
-        digits: 6,
-        period: 30,
-        pinned: true,
-        linkedCipherId: null,
-        createdAt: new Date().toISOString(),
-      },
-      {
-        id: crypto.randomUUID(),
-        issuer: "Google Workspace",
-        accountName: params.email.toLowerCase(),
-        secret: "JBSWY3DPEHPK3PXQ",
-        algorithm: "SHA-1",
-        digits: 6,
-        period: 30,
-        pinned: false,
-        linkedCipherId: null,
-        createdAt: new Date().toISOString(),
-      },
-    ];
-
-    await this.persistEncryptedCache(authHash, defaultFolders, starterCiphers, starterAuthenticator);
+    await this.persistEncryptedCache(authHash, emptyFolders, emptyCiphers, emptyAuthenticator);
     return {
-      folders: defaultFolders,
-      ciphers: starterCiphers,
-      authenticatorAccounts: starterAuthenticator,
+      folders: emptyFolders,
+      ciphers: emptyCiphers,
+      authenticatorAccounts: emptyAuthenticator,
     };
   }
 
@@ -370,8 +284,24 @@ export class ClientVaultEngine {
         }
       }
 
-      await this.persistEncryptedCache(authHash, folders, ciphers, []);
-      return { folders, ciphers, authenticatorAccounts: [] };
+      const localAuthAccounts: AuthenticatorAccount[] = [];
+      if (cached && cached.userId === res.user.id) {
+        for (const a of cached.authenticatorAccounts ?? []) {
+          try {
+            const decrypted = await decryptJson<AuthenticatorAccount>(
+              userKey,
+              a.dataEnc,
+              buildCipherAad({ userId: res.user.id, cipherId: a.id, purpose: "totp-account" }),
+            );
+            localAuthAccounts.push(decrypted);
+          } catch {
+            // Ignorar entradas no descifrables
+          }
+        }
+      }
+
+      await this.persistEncryptedCache(authHash, folders, ciphers, localAuthAccounts);
+      return { folders, ciphers, authenticatorAccounts: localAuthAccounts };
     } catch (apiErr) {
       // Si el error es una respuesta explicita 401/423 de la API, propagarlo sin fallback
       if (
@@ -535,6 +465,93 @@ export class ClientVaultEngine {
       ciphers: encCiphers,
       authenticatorAccounts: encAuthAccounts,
     });
+  }
+
+  /**
+   * Cifra y sincroniza una carpeta nueva contra la API cuando hay sesion remota activa.
+   */
+  public async syncCreateFolder(folder: VaultFolder): Promise<VaultFolder> {
+    if (this.offlineMode || !this.currentUser || !this.session.isUnlocked()) return folder;
+    try {
+      const userKey = this.session.requireUserKey();
+      const nameEnc = await encryptJson(
+        userKey,
+        { name: folder.name },
+        buildCipherAad({ userId: this.currentUser.id, cipherId: folder.id, purpose: "folder-name" }),
+      );
+      const created = await this.sdk.createFolder(nameEnc);
+      return { id: created.id, name: folder.name };
+    } catch {
+      return folder;
+    }
+  }
+
+  /**
+   * Cifra y guarda un elemento (creacion o actualizacion) contra la API.
+   */
+  public async syncSaveCipher(cipher: VaultCipher, isNew: boolean): Promise<void> {
+    if (this.offlineMode || !this.currentUser || !this.session.isUnlocked()) return;
+    try {
+      const userKey = this.session.requireUserKey();
+      const userId = this.currentUser.id;
+      const { cipherKey, wrappedCipherKey } = await createCipherKey(userKey, {
+        userId,
+        cipherId: cipher.id,
+      });
+      const dataEnc = await encryptJson(
+        cipherKey,
+        cipher.data,
+        buildCipherAad({ userId, cipherId: cipher.id, purpose: "cipher-data" }),
+      );
+
+      if (isNew) {
+        await this.sdk.createCipher({
+          id: cipher.id,
+          type: cipher.type,
+          folderId: cipher.folderId,
+          orgId: cipher.orgId,
+          favorite: cipher.favorite,
+          keyEnc: wrappedCipherKey,
+          dataEnc,
+        });
+      } else {
+        await this.sdk.updateCipher(cipher.id, {
+          keyEnc: wrappedCipherKey,
+          dataEnc,
+          favorite: cipher.favorite,
+          folderId: cipher.folderId,
+        });
+      }
+    } catch {
+      // Mantener copia cifrada local si la API no responde temporalmente
+    }
+  }
+
+  public async syncTrashCipher(id: string): Promise<void> {
+    if (this.offlineMode || !this.currentUser) return;
+    try {
+      await this.sdk.deleteCipher(id, false);
+    } catch {
+      // Ignorar fallo transitorio de red
+    }
+  }
+
+  public async syncRestoreCipher(id: string): Promise<void> {
+    if (this.offlineMode || !this.currentUser) return;
+    try {
+      await this.sdk.restoreCipher(id);
+    } catch {
+      // Ignorar fallo transitorio de red
+    }
+  }
+
+  public async syncDeleteCipherPermanent(id: string): Promise<void> {
+    if (this.offlineMode || !this.currentUser) return;
+    try {
+      await this.sdk.deleteCipher(id, true);
+    } catch {
+      // Ignorar fallo transitorio de red
+    }
   }
 
   public lock(): void {

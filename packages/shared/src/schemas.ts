@@ -281,7 +281,7 @@ export type SsoConfig = z.infer<typeof ssoConfigSchema>;
 // ---------------------------------------------------------------------------
 export const extensionSettingsSchema = z.object({
   schemaVersion: z.literal(1).default(1),
-  serverUrl: z.string().url().default("https://vault.klaveo.local"),
+  serverUrl: z.string().url().default("http://localhost:3000"),
   lockTimeoutMinutes: z.union([
     z.literal(1),
     z.literal(5),

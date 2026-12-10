@@ -10,8 +10,23 @@ export interface ExtensionCipherEntry {
 
 export type ExtensionMessage =
   | { type: "GET_STATUS" }
-  | { type: "UNLOCK_VAULT"; masterPassword: string }
+  | {
+      type: "REGISTER_VAULT";
+      email: string;
+      name: string;
+      masterPassword: string;
+      serverUrl?: string;
+    }
+  | {
+      type: "LOGIN_OR_UNLOCK";
+      email: string;
+      masterPassword: string;
+      serverUrl?: string;
+      twoFactorCode?: string;
+    }
   | { type: "LOCK_VAULT" }
+  | { type: "SIGN_OUT" }
+  | { type: "SYNC_VAULT" }
   | { type: "GET_MATCHES_FOR_URL"; url: string }
   | { type: "GET_ALL_ITEMS" }
   | { type: "FILL_ACTIVE_TAB"; entryId: string }
@@ -27,8 +42,20 @@ export type ExtensionMessage =
 
 export interface ExtensionStatusResponse {
   unlocked: boolean;
+  hasAccount: boolean;
   email: string;
   itemCount: number;
+  serverUrl: string;
+  connected: boolean;
+}
+
+export interface AuthActionResponse {
+  ok: boolean;
+  unlocked?: boolean;
+  count?: number;
+  connected?: boolean;
+  requires2fa?: boolean;
+  error?: string;
 }
 
 export interface CaptureQrResponse {
@@ -40,10 +67,15 @@ export interface CaptureQrResponse {
 export const SESSION_STORAGE_KEYS = {
   UNLOCKED: "klaveo_session_unlocked",
   ITEMS: "klaveo_session_items",
+  USER_KEY_B64: "klaveo_session_user_key",
+  USER_ID: "klaveo_session_user_id",
+  ACCESS_TOKEN: "klaveo_session_access_token",
+  REFRESH_TOKEN: "klaveo_session_refresh_token",
+  CONNECTED: "klaveo_session_connected",
 } as const;
 
 export const LOCAL_STORAGE_KEYS = {
   SETTINGS: "klaveo_ext_settings",
-  VAULT_ITEMS: "klaveo_ext_vault_items",
+  ENCRYPTED_VAULT: "klaveo_ext_encrypted_vault_v1",
   USER_EMAIL: "klaveo_ext_user_email",
 } as const;

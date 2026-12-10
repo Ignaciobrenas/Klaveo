@@ -1,4 +1,5 @@
 // Fabrica de aplicacion Fastify con redaccion de logs Pino, CORS, cookies seguras e idempotencia
+import path from "node:path";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -25,6 +26,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
 }> {
   const config = options.config ?? loadConfig();
   const store = options.store ?? new KlaveoDataStore();
+  const devStorePath =
+    !options.store && config.NODE_ENV === "development" && !config.DATABASE_URL
+      ? path.resolve(process.cwd(), ".klaveo-dev-store.json")
+      : null;
+  if (devStorePath) {
+    store.loadFromDisk(devStorePath);
+  }
   const metrics = new MetricsRegistry();
 
   const app = Fastify({
@@ -110,6 +118,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
           // Ignorar respuestas no JSON
         }
       }
+    }
+    if (
+      devStorePath &&
+      ["POST", "PUT", "DELETE", "PATCH"].includes(request.method) &&
+      reply.statusCode < 400
+    ) {
+      store.saveToDisk(devStorePath);
     }
     return payload;
   });

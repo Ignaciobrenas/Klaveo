@@ -23,6 +23,7 @@ export default defineConfig({
       },
     },
     permissions: ["storage", "alarms", "contextMenus", "idle", "tabs", "clipboardWrite"],
+    host_permissions: ["http://localhost/*", "http://127.0.0.1/*"],
     optional_host_permissions: ["https://*/*", "http://*/*"],
     ...(browser === "firefox"
       ? {

@@ -69,87 +69,9 @@ interface AdminEvent {
   ip: string;
 }
 
-const INITIAL_MEMBERS: AdminMember[] = [
-  {
-    id: "m-1",
-    name: "Marta Ruiz",
-    email: "marta.ruiz@empresa.es",
-    role: "admin",
-    twoFactor: true,
-    status: "active",
-    recoveryEnrolled: true,
-    lastAccessEs: "hoy",
-    lastAccessEn: "today",
-  },
-  {
-    id: "m-2",
-    name: "Pau Serra",
-    email: "pau.serra@empresa.es",
-    role: "member",
-    twoFactor: false,
-    status: "active",
-    recoveryEnrolled: true,
-    lastAccessEs: "ayer",
-    lastAccessEn: "yesterday",
-  },
-  {
-    id: "m-3",
-    name: "Laia Vidal",
-    email: "laia.vidal@empresa.es",
-    role: "member",
-    twoFactor: true,
-    status: "invited",
-    recoveryEnrolled: false,
-    lastAccessEs: "nunca",
-    lastAccessEn: "never",
-  },
-  {
-    id: "m-4",
-    name: "Carlos Mendez",
-    email: "carlos.mendez@empresa.es",
-    role: "auditor",
-    twoFactor: true,
-    status: "active",
-    recoveryEnrolled: false,
-    lastAccessEs: "hace 2 días",
-    lastAccessEn: "2 days ago",
-  },
-];
+const INITIAL_MEMBERS: AdminMember[] = [];
 
-const INITIAL_EVENTS: AdminEvent[] = [
-  {
-    id: "ev-1",
-    createdAt: "2026-11-06 10:14",
-    actor: "marta.ruiz@empresa.es",
-    type: "org.policies_updated",
-    target: "requireTwoFactor=true",
-    ip: "83.42.19.104",
-  },
-  {
-    id: "ev-2",
-    createdAt: "2026-11-06 09:41",
-    actor: "pau.serra@empresa.es",
-    type: "cipher.accessed",
-    target: "AWS Production (eu-west-1)",
-    ip: "83.42.19.104",
-  },
-  {
-    id: "ev-3",
-    createdAt: "2026-11-05 18:22",
-    actor: "marta.ruiz@empresa.es",
-    type: "org.member_invited",
-    target: "laia.vidal@empresa.es",
-    ip: "83.42.19.104",
-  },
-  {
-    id: "ev-4",
-    createdAt: "2026-11-05 16:05",
-    actor: "scim-okta",
-    type: "scim.group_synced",
-    target: "Platform Engineering",
-    ip: "52.18.90.12",
-  },
-];
+const INITIAL_EVENTS: AdminEvent[] = [];
 
 function AdminConsoleInner() {
   const { pushToast } = useToast();
@@ -170,11 +92,9 @@ function AdminConsoleInner() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<OrgRole>("member");
 
-  const [collections] = useState([
-    { id: "col-1", name: "Cloud Infrastructure", items: 38, groups: "DevOps, SRE", permEs: "Editar", permEn: "Edit" },
-    { id: "col-2", name: "Finance & Banking", items: 14, groups: "Finance", permEs: "Ver sin revelar", permEn: "View hidden" },
-    { id: "col-3", name: "Brand & Social", items: 22, groups: "Marketing", permEs: "Gestionar", permEn: "Manage" },
-  ]);
+  const [collections, setCollections] = useState<
+    Array<{ id: string; name: string; items: number; groups: string; permEs: string; permEn: string }>
+  >([]);
 
   const [policies, setPolicies] = useState<OrgPolicies>(() =>
     orgPoliciesSchema.parse({ requireTwoFactor: true, maxVaultTimeoutMinutes: 15 }),
@@ -184,10 +104,11 @@ function AdminConsoleInner() {
   const [eventFilter, setEventFilter] = useState("");
 
   const [ssoProtocol, setSsoProtocol] = useState<"oidc" | "saml">("oidc");
-  const [ssoEnabled, setSsoEnabled] = useState(true);
-  const [ssoIssuer, setSsoIssuer] = useState("https://login.microsoftonline.com/tenant-id/v2.0");
-  const [verifiedDomains, setVerifiedDomains] = useState("empresa.es, ops.empresa.es");
+  const [ssoEnabled, setSsoEnabled] = useState(false);
+  const [ssoIssuer, setSsoIssuer] = useState("");
+  const [verifiedDomains, setVerifiedDomains] = useState("");
   const [scimTokenPreview, setScimTokenPreview] = useState<string | null>(null);
+  const [newCollectionName, setNewCollectionName] = useState("");
 
   const roleLabel = (role: OrgRole) => {
     const map: Record<OrgRole, string> = {
@@ -320,11 +241,15 @@ function AdminConsoleInner() {
   ];
 
   const missing2faCount = members.filter((m) => !m.twoFactor && m.status !== "revoked").length;
-  const activeMembersCount = Math.max(1, members.filter((m) => m.status !== "revoked").length);
-  const twoFaAdoptionPct = Math.round(((activeMembersCount - missing2faCount) / activeMembersCount) * 100);
-  const recoveryPct = Math.round(
-    (members.filter((m) => m.recoveryEnrolled).length / Math.max(1, members.length)) * 100,
-  );
+  const activeMembersCount = members.filter((m) => m.status !== "revoked").length;
+  const twoFaAdoptionPct =
+    activeMembersCount === 0
+      ? 100
+      : Math.round(((activeMembersCount - missing2faCount) / activeMembersCount) * 100);
+  const recoveryPct =
+    members.length === 0
+      ? 100
+      : Math.round((members.filter((m) => m.recoveryEnrolled).length / members.length) * 100);
   const complianceScore = Math.min(
     100,
     Math.round(
@@ -344,7 +269,7 @@ function AdminConsoleInner() {
         </div>
 
         <div className="border-b border-border px-4 py-3">
-          <div className="text-[13px] font-medium text-text">Klaveo Operations SL</div>
+          <div className="text-[13px] font-medium text-text">Klaveo Admin</div>
           <div className="text-caption">{t("admin.planSubtitle")}</div>
         </div>
 
@@ -530,18 +455,42 @@ function AdminConsoleInner() {
 
           {tab === "collections" && (
             <AnimatedPage key="admin-collections" className="flex flex-col gap-6">
-              <header className="flex items-center justify-between">
+              <header className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h1 className="text-title text-text">{t("admin.groups")}</h1>
                   <p className="mt-1 text-caption">{t("admin.groupsSubtitle")}</p>
                 </div>
-                <Button
-                  variant="secondary"
-                  onClick={() => pushToast({ message: t("admin.collectionCreatedToast") })}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newCollectionName.trim()) return;
+                    setCollections((prev) => [
+                      ...prev,
+                      {
+                        id: crypto.randomUUID(),
+                        name: newCollectionName.trim(),
+                        items: 0,
+                        groups: "-",
+                        permEs: "Editar",
+                        permEn: "Edit",
+                      },
+                    ]);
+                    setNewCollectionName("");
+                    pushToast({ message: t("admin.collectionCreatedToast") });
+                  }}
+                  className="flex items-center gap-2"
                 >
-                  <Plus className="h-4 w-4" strokeWidth={1.5} />
-                  {t("admin.newCollection")}
-                </Button>
+                  <Input
+                    compact
+                    value={newCollectionName}
+                    onChange={(e) => setNewCollectionName(e.target.value)}
+                    placeholder={t("admin.colCollection")}
+                  />
+                  <Button type="submit" variant="secondary">
+                    <Plus className="h-4 w-4" strokeWidth={1.5} />
+                    {t("admin.newCollection")}
+                  </Button>
+                </form>
               </header>
               <DataTable
                 rows={collections}
@@ -758,7 +707,7 @@ function AdminConsoleInner() {
                   <div>
                     <div className="font-medium text-text">{t("admin.scimTitle")}</div>
                     <div className="text-caption text-secret">
-                      Endpoint: https://vault.empresa.es/api/v1/scim/v2
+                      Endpoint: {window.location.origin}/api/v1/scim/v2
                     </div>
                   </div>
                   <Button

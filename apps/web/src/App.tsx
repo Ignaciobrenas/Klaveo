@@ -462,9 +462,11 @@ function KlaveoWebAppInner() {
                 onCopySecret={copySecret}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
                 onCreateFolder={(name) => {
-                  const next = [...folders, { id: crypto.randomUUID(), name }];
+                  const newFolder: VaultFolder = { id: crypto.randomUUID(), name };
+                  const next = [...folders, newFolder];
                   setFolders(next);
                   void persist(next, ciphers);
+                  void engineRef.current.syncCreateFolder(newFolder);
                   pushToast({ message: t("vault.folderCreatedToast", { name }) });
                 }}
                 onSaveCipher={(updated) => {
@@ -475,6 +477,7 @@ function KlaveoWebAppInner() {
                   setCiphers(next);
                   setSelectedId(updated.id);
                   void persist(folders, next);
+                  void engineRef.current.syncSaveCipher(updated, !exists);
                   pushToast({ message: t("vault.savedToast") });
                 }}
                 onTrashCipher={(id) => {
@@ -484,12 +487,14 @@ function KlaveoWebAppInner() {
                   );
                   setCiphers(next);
                   void persist(folders, next);
+                  void engineRef.current.syncTrashCipher(id);
                   pushToast({
                     message: t("vault.trashedToast"),
                     undoLabel: t("common.undo"),
                     onUndo: () => {
                       setCiphers(prevCiphers);
                       void persist(folders, prevCiphers);
+                      void engineRef.current.syncRestoreCipher(id);
                     },
                   });
                 }}
@@ -497,6 +502,7 @@ function KlaveoWebAppInner() {
                   const next = ciphers.map((c) => (c.id === id ? { ...c, deletedAt: null } : c));
                   setCiphers(next);
                   void persist(folders, next);
+                  void engineRef.current.syncRestoreCipher(id);
                   pushToast({ message: t("vault.restoredToast") });
                 }}
                 onDeletePermanent={(id) => {
@@ -504,6 +510,7 @@ function KlaveoWebAppInner() {
                   setCiphers(next);
                   setSelectedId(null);
                   void persist(folders, next);
+                  void engineRef.current.syncDeleteCipherPermanent(id);
                   pushToast({ message: t("vault.deletedToast") });
                 }}
               />
@@ -608,6 +615,9 @@ function KlaveoWebAppInner() {
                   setFolders(nextFolders);
                   setCiphers(merged);
                   void persist(nextFolders, merged);
+                  for (const nc of newCiphers) {
+                    void engineRef.current.syncSaveCipher(nc, true);
+                  }
                 }}
               />
             </AnimatedPage>
