@@ -6,14 +6,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
-  FileBarChart,
   FolderLock,
-  KeyRound,
   LayoutDashboard,
   Plus,
   Search,
   Shield,
-  SlidersHorizontal,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -24,7 +21,13 @@ import {
   translate,
 } from "@klaveo/shared";
 import {
+  AnimatedActivityIcon,
+  type AnimatedIconProps,
+  AnimatedKeyIcon,
   AnimatedPage,
+  AnimatedSettingsIcon,
+  AnimatedShieldCheckIcon,
+  AnimatedUsersIcon,
   Badge,
   Banner,
   Button,
@@ -78,6 +81,7 @@ function AdminConsoleInner() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
   const [tab, setTab] = useState<AdminTab>("members");
+  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
 
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
     translate(locale, key, params);
@@ -229,15 +233,15 @@ function AdminConsoleInner() {
   const nav: Array<{
     id: AdminTab;
     label: string;
-    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    icon: React.ComponentType<AnimatedIconProps>;
   }> = [
     { id: "overview", label: t("admin.overview"), icon: LayoutDashboard },
-    { id: "members", label: t("admin.members"), icon: Users },
+    { id: "members", label: t("admin.members"), icon: AnimatedUsersIcon },
     { id: "collections", label: t("admin.groups"), icon: FolderLock },
-    { id: "policies", label: t("admin.policies"), icon: SlidersHorizontal },
-    { id: "events", label: t("admin.events"), icon: Activity },
-    { id: "reports", label: t("admin.reports"), icon: FileBarChart },
-    { id: "sso", label: t("admin.ssoScim"), icon: KeyRound },
+    { id: "policies", label: t("admin.policies"), icon: AnimatedSettingsIcon },
+    { id: "events", label: t("admin.events"), icon: AnimatedActivityIcon },
+    { id: "reports", label: t("admin.reports"), icon: AnimatedShieldCheckIcon },
+    { id: "sso", label: t("admin.ssoScim"), icon: AnimatedKeyIcon },
   ];
 
   const missing2faCount = members.filter((m) => !m.twoFactor && m.status !== "revoked").length;
@@ -282,6 +286,8 @@ function AdminConsoleInner() {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
+                onMouseEnter={() => setHoveredNav(item.id)}
+                onMouseLeave={() => setHoveredNav(null)}
                 className={`relative flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active
                     ? "text-text font-medium"
@@ -296,7 +302,11 @@ function AdminConsoleInner() {
                     aria-hidden="true"
                   />
                 )}
-                <Icon className="relative z-10 h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <Icon
+                  className="relative z-10 h-4 w-4 shrink-0"
+                  strokeWidth={1.5}
+                  animate={hoveredNav === item.id}
+                />
                 <span className="relative z-10">{item.label}</span>
               </button>
             );

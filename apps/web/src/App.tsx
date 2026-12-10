@@ -3,24 +3,29 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
-  ArrowLeftRight,
-  Building2,
   ClipboardCheck,
   KeyRound,
-  Link2,
   Lock,
-  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
-  Settings,
-  Shield,
   ShieldCheck,
   X,
 } from "lucide-react";
 import { type AuthenticatorAccount, translate } from "@klaveo/shared";
 import {
+  AnimatedActivityIcon,
+  AnimatedBuildingIcon,
+  type AnimatedIconProps,
+  AnimatedLinkIcon,
+  AnimatedLockIcon,
+  AnimatedLogOutIcon,
   AnimatedPage,
+  AnimatedRefreshIcon,
+  AnimatedSettingsIcon,
+  AnimatedShieldCheckIcon,
+  AnimatedShieldIcon,
+  AnimatedTransferIcon,
   Badge,
   type CommandAction,
   CommandPalette,
@@ -90,6 +95,7 @@ function KlaveoWebAppInner() {
   const [authAccounts, setAuthAccounts] = useState<AuthenticatorAccount[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [section, setSection] = useState<NavSection>("vault");
+  const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [autoLockMinutes, setAutoLockMinutes] = useState(15);
@@ -350,16 +356,16 @@ function KlaveoWebAppInner() {
   const navItems: Array<{
     id: NavSection;
     label: string;
-    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    icon: React.ComponentType<AnimatedIconProps>;
   }> = [
-    { id: "vault", label: t("nav.vault"), icon: Shield },
-    { id: "authenticator", label: t("nav.authenticator"), icon: ShieldCheck },
-    { id: "generator", label: t("nav.generator"), icon: RefreshCw },
-    { id: "health", label: t("nav.health"), icon: Activity },
-    { id: "sends", label: t("nav.sends"), icon: Link2 },
-    { id: "import_export", label: t("nav.importExport"), icon: ArrowLeftRight },
-    { id: "organizations", label: t("nav.organizations"), icon: Building2 },
-    { id: "settings", label: t("nav.settings"), icon: Settings },
+    { id: "vault", label: t("nav.vault"), icon: AnimatedShieldIcon },
+    { id: "authenticator", label: t("nav.authenticator"), icon: AnimatedShieldCheckIcon },
+    { id: "generator", label: t("nav.generator"), icon: AnimatedRefreshIcon },
+    { id: "health", label: t("nav.health"), icon: AnimatedActivityIcon },
+    { id: "sends", label: t("nav.sends"), icon: AnimatedLinkIcon },
+    { id: "import_export", label: t("nav.importExport"), icon: AnimatedTransferIcon },
+    { id: "organizations", label: t("nav.organizations"), icon: AnimatedBuildingIcon },
+    { id: "settings", label: t("nav.settings"), icon: AnimatedSettingsIcon },
   ];
 
   return (
@@ -396,6 +402,8 @@ function KlaveoWebAppInner() {
                 type="button"
                 title={item.label}
                 onClick={() => setSection(item.id)}
+                onMouseEnter={() => setHoveredNav(item.id)}
+                onMouseLeave={() => setHoveredNav(null)}
                 className={`relative flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] transition-colors cursor-pointer ${
                   active ? "text-text font-medium" : "text-muted hover:text-text"
                 }`}
@@ -407,7 +415,11 @@ function KlaveoWebAppInner() {
                     className="absolute inset-0 rounded-control bg-raised border border-border"
                   />
                 )}
-                <Icon className="relative z-10 h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <Icon
+                  className="relative z-10 h-4 w-4 shrink-0"
+                  strokeWidth={1.5}
+                  animate={hoveredNav === item.id}
+                />
                 {!sidebarCollapsed && <span className="relative z-10 truncate">{item.label}</span>}
               </button>
             );
@@ -430,19 +442,31 @@ function KlaveoWebAppInner() {
             <button
               type="button"
               onClick={handleLock}
+              onMouseEnter={() => setHoveredNav("lock")}
+              onMouseLeave={() => setHoveredNav(null)}
               title={t("vault.lock")}
               className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-text cursor-pointer"
             >
-              <Lock className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              <AnimatedLockIcon
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.5}
+                animate={hoveredNav === "lock"}
+              />
               {!sidebarCollapsed && <span>{t("vault.lock")}</span>}
             </button>
             <button
               type="button"
               onClick={handleSignOut}
+              onMouseEnter={() => setHoveredNav("signout")}
+              onMouseLeave={() => setHoveredNav(null)}
               title={t("auth.signOut")}
               className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-danger cursor-pointer"
             >
-              <LogOut className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              <AnimatedLogOutIcon
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.5}
+                animate={hoveredNav === "signout"}
+              />
               {!sidebarCollapsed && <span>{t("auth.signOut")}</span>}
             </button>
           </div>
