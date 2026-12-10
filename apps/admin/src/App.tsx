@@ -1,5 +1,6 @@
 // Consola de administracion empresarial de Klaveo con modo oscuro/claro, bordes redondeados e i18n completo (es/en)
 import React, { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   AlertTriangle,
@@ -23,6 +24,7 @@ import {
   translate,
 } from "@klaveo/shared";
 import {
+  AnimatedPage,
   Badge,
   Banner,
   Button,
@@ -30,7 +32,10 @@ import {
   Dialog,
   Input,
   KlaveoLogo,
+  KlaveoMotionProvider,
   LocaleToggle,
+  MotionCard,
+  ScoreGauge,
   Select,
   Switch,
   type TableColumn,
@@ -315,10 +320,24 @@ function AdminConsoleInner() {
   ];
 
   const missing2faCount = members.filter((m) => !m.twoFactor && m.status !== "revoked").length;
+  const activeMembersCount = Math.max(1, members.filter((m) => m.status !== "revoked").length);
+  const twoFaAdoptionPct = Math.round(((activeMembersCount - missing2faCount) / activeMembersCount) * 100);
+  const recoveryPct = Math.round(
+    (members.filter((m) => m.recoveryEnrolled).length / Math.max(1, members.length)) * 100,
+  );
+  const complianceScore = Math.min(
+    100,
+    Math.round(
+      twoFaAdoptionPct * 0.55 +
+        recoveryPct * 0.25 +
+        (policies.requireTwoFactor ? 12 : 0) +
+        (policies.maxVaultTimeoutMinutes && policies.maxVaultTimeoutMinutes <= 30 ? 8 : 0),
+    ),
+  );
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-bg text-text">
-      <aside className="flex w-[252px] shrink-0 flex-col border-r border-border bg-surface">
+    <div className="klaveo-ambient flex h-screen w-screen overflow-hidden bg-bg text-text">
+      <aside className="flex w-[252px] shrink-0 flex-col border-r border-border bg-surface/95">
         <div className="flex h-14 items-center justify-between border-b border-border px-4">
           <KlaveoLogo size={22} showWordmark />
           <Badge variant="primary">{t("admin.badge")}</Badge>
@@ -338,14 +357,22 @@ function AdminConsoleInner() {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
+                className={`relative flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active
-                    ? "bg-raised text-text font-medium"
+                    ? "text-text font-medium"
                     : "text-muted hover:bg-raised/60 hover:text-text"
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>{item.label}</span>
+                {active && (
+                  <motion.span
+                    layoutId="admin-nav-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 rounded-control bg-raised border border-border/80"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon className="relative z-10 h-4 w-4 shrink-0" strokeWidth={1.5} />
+                <span className="relative z-10">{item.label}</span>
               </button>
             );
           })}
@@ -362,8 +389,9 @@ function AdminConsoleInner() {
 
       <main className="flex-1 overflow-y-auto p-6">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+          <AnimatePresence mode="wait">
           {tab === "overview" && (
-            <>
+            <AnimatedPage key="admin-overview" className="flex flex-col gap-6">
               <header>
                 <h1 className="text-title text-text">{t("admin.overviewTitle")}</h1>
                 <p className="mt-1 text-caption">{t("admin.overviewSubtitle")}</p>
@@ -383,32 +411,45 @@ function AdminConsoleInner() {
                 </Banner>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                {[
-                  { label: t("admin.kpiActiveMembers"), value: members.filter((m) => m.status === "active").length, icon: Users },
-                  { label: t("admin.kpi2faAdoption"), value: `${Math.round(((members.length - missing2faCount) / members.length) * 100)} %`, icon: Shield },
-                  { label: t("admin.kpiCollections"), value: collections.length, icon: FolderLock },
-                  { label: t("admin.kpiEvents24h"), value: events.length, icon: Activity },
-                ].map((kpi) => {
-                  const Icon = kpi.icon;
-                  return (
-                    <div key={kpi.label} className="rounded-panel border border-border bg-surface p-4 shadow-panel">
-                      <div className="flex items-center justify-between text-muted text-[12px]">
-                        <span>{kpi.label}</span>
-                        <Icon className="h-4 w-4" strokeWidth={1.5} />
-                      </div>
-                      <div className="mt-2 text-[24px] font-semibold text-text text-secret">
-                        {kpi.value}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="grid grid-cols-1 lg:grid-cols-[220px_1fr] gap-4 items-stretch">
+                <MotionCard
+                  index={0}
+                  className="flex flex-col items-center justify-center rounded-panel border border-border bg-surface p-5 shadow-panel"
+                >
+                  <ScoreGauge score={complianceScore} label={t("auth2fa.scoreTitle")} size={118} />
+                </MotionCard>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {[
+                    { label: t("admin.kpiActiveMembers"), value: members.filter((m) => m.status === "active").length, icon: Users },
+                    { label: t("admin.kpi2faAdoption"), value: `${twoFaAdoptionPct} %`, icon: Shield },
+                    { label: t("admin.kpiCollections"), value: collections.length, icon: FolderLock },
+                    { label: t("admin.kpiEvents24h"), value: events.length, icon: Activity },
+                  ].map((kpi, idx) => {
+                    const Icon = kpi.icon;
+                    return (
+                      <MotionCard
+                        key={kpi.label}
+                        index={idx + 1}
+                        className="rounded-panel border border-border bg-surface p-4 shadow-panel"
+                      >
+                        <div className="flex items-center justify-between text-muted text-[12px]">
+                          <span>{kpi.label}</span>
+                          <Icon className="h-4 w-4 text-accent" strokeWidth={1.5} />
+                        </div>
+                        <div className="mt-2 text-[24px] font-semibold text-text text-secret">
+                          {kpi.value}
+                        </div>
+                      </MotionCard>
+                    );
+                  })}
+                </div>
               </div>
-            </>
+            </AnimatedPage>
           )}
 
           {tab === "members" && (
-            <>
+            <AnimatedPage key="admin-members" className="flex flex-col gap-6">
               <header className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h1 className="text-title text-text">{t("admin.members")}</h1>
@@ -484,11 +525,11 @@ function AdminConsoleInner() {
                 selectedIds={selectedMembers}
                 onSelectionChange={setSelectedMembers}
               />
-            </>
+            </AnimatedPage>
           )}
 
           {tab === "collections" && (
-            <>
+            <AnimatedPage key="admin-collections" className="flex flex-col gap-6">
               <header className="flex items-center justify-between">
                 <div>
                   <h1 className="text-title text-text">{t("admin.groups")}</h1>
@@ -515,11 +556,11 @@ function AdminConsoleInner() {
                   },
                 ]}
               />
-            </>
+            </AnimatedPage>
           )}
 
           {tab === "policies" && (
-            <>
+            <AnimatedPage key="admin-policies" className="flex flex-col gap-6">
               <header className="flex items-center justify-between">
                 <div>
                   <h1 className="text-title text-text">{t("admin.policiesTitle")}</h1>
@@ -594,11 +635,11 @@ function AdminConsoleInner() {
                   />
                 </div>
               </div>
-            </>
+            </AnimatedPage>
           )}
 
           {tab === "events" && (
-            <>
+            <AnimatedPage key="admin-events" className="flex flex-col gap-6">
               <header className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h1 className="text-title text-text">{t("admin.eventsTitle")}</h1>
@@ -632,25 +673,31 @@ function AdminConsoleInner() {
                   { key: "ip", header: t("admin.colIp"), render: (e) => <span className="text-secret text-muted">{e.ip}</span> },
                 ]}
               />
-            </>
+            </AnimatedPage>
           )}
 
           {tab === "reports" && (
-            <div className="flex flex-col gap-4">
+            <AnimatedPage key="admin-reports" className="flex flex-col gap-5">
               <header>
                 <h1 className="text-title text-text">{t("admin.reportsTitle")}</h1>
                 <p className="mt-1 text-caption">{t("admin.reportsSubtitle")}</p>
               </header>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-panel border border-border bg-surface p-5 shadow-panel">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <MotionCard
+                  index={0}
+                  className="flex flex-col items-center justify-center rounded-panel border border-border bg-surface p-5 shadow-panel"
+                >
+                  <ScoreGauge score={complianceScore} label={t("auth2fa.scoreTitle")} size={112} />
+                </MotionCard>
+                <MotionCard index={1} className="rounded-panel border border-border bg-surface p-5 shadow-panel">
                   <div className="flex items-center gap-2 font-medium text-text">
                     <AlertTriangle className="h-4 w-4 text-warning" strokeWidth={1.5} />
                     {t("admin.reportNo2faTitle")}
                   </div>
                   <p className="mt-2 text-[28px] font-semibold text-secret">{missing2faCount}</p>
                   <p className="mt-1 text-caption">{t("admin.reportNo2faDesc")}</p>
-                </div>
-                <div className="rounded-panel border border-border bg-surface p-5 shadow-panel">
+                </MotionCard>
+                <MotionCard index={2} className="rounded-panel border border-border bg-surface p-5 shadow-panel">
                   <div className="flex items-center gap-2 font-medium text-text">
                     <CheckCircle2 className="h-4 w-4 text-accent" strokeWidth={1.5} />
                     {t("admin.reportRecoveryTitle")}
@@ -659,13 +706,13 @@ function AdminConsoleInner() {
                     {members.filter((m) => m.recoveryEnrolled).length} / {members.length}
                   </p>
                   <p className="mt-1 text-caption">{t("admin.reportRecoveryDesc")}</p>
-                </div>
+                </MotionCard>
               </div>
-            </div>
+            </AnimatedPage>
           )}
 
           {tab === "sso" && (
-            <div className="flex flex-col gap-6">
+            <AnimatedPage key="admin-sso" className="flex flex-col gap-6">
               <header>
                 <h1 className="text-title text-text">{t("admin.ssoTitle")}</h1>
                 <p className="mt-1 text-caption">{t("admin.ssoSubtitle")}</p>
@@ -731,8 +778,9 @@ function AdminConsoleInner() {
                   </Banner>
                 )}
               </section>
-            </div>
+            </AnimatedPage>
           )}
+          </AnimatePresence>
         </div>
       </main>
 
@@ -798,7 +846,9 @@ function AdminConsoleInner() {
 }
 
 export const App: React.FC = () => (
-  <ToastProvider>
-    <AdminConsoleInner />
-  </ToastProvider>
+  <KlaveoMotionProvider>
+    <ToastProvider>
+      <AdminConsoleInner />
+    </ToastProvider>
+  </KlaveoMotionProvider>
 );
