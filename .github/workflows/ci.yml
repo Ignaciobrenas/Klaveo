@@ -1,12 +1,19 @@
+# Integracion continua de Klaveo: lint, tipos, pruebas, build y escaneo de seguridad
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
+  pull-requests: read
+  actions: read
   security-events: write
 
 jobs:
