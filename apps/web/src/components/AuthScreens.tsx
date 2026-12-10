@@ -14,6 +14,7 @@ import {
   ThemeToggle,
 } from "@klaveo/ui";
 import { SmokeBackground } from "./ui/spooky-smoke-animation.js";
+import { IndeterminateBar, PulseDots } from "./ui/xevrion-loader-set.js";
 
 export interface AuthScreensProps {
   mode: "login" | "register" | "unlock";
@@ -108,8 +109,16 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         initial={{ opacity: 0, y: 12, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
-        className="relative z-10 w-full max-w-[432px] rounded-panel border border-border klaveo-glass p-7 shadow-elevated"
+        className="relative z-10 w-full max-w-[432px] overflow-hidden rounded-panel border border-border klaveo-glass p-7 shadow-elevated"
       >
+        {loading && (
+          <div className="absolute inset-x-0 top-0">
+            <IndeterminateBar
+              label={locale === "en" ? "Deriving Argon2id keys" : "Derivando claves Argon2id"}
+              className="h-1 w-full rounded-none bg-transparent"
+            />
+          </div>
+        )}
         <div className="mb-6 flex items-center justify-between">
           <KlaveoLogo size={26} showWordmark />
           {mode === "unlock" && (
@@ -227,6 +236,19 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                 ? t("auth.unlock")
                 : t("auth.signIn")}
           </Button>
+
+          {loading && (
+            <div className="flex items-center justify-center gap-3 pt-1 text-caption text-muted">
+              <PulseDots
+                label={locale === "en" ? "Deriving encryption keys" : "Derivando claves cifradas"}
+              />
+              <span>
+                {locale === "en"
+                  ? "Deriving Argon2id keys locally..."
+                  : "Derivando claves Argon2id localmente..."}
+              </span>
+            </div>
+          )}
         </form>
 
         <div className="mt-5 border-t border-border pt-4 text-center text-[13px] text-muted">

@@ -9,6 +9,7 @@ import {
 import { isInsecureUrl, type Locale, translate } from "@klaveo/shared";
 import { Badge, Banner, Button, MotionCard, ScoreGauge } from "@klaveo/ui";
 import type { VaultCipher } from "../state/vaultStore.js";
+import { IndeterminateBar, SkeletonLines, Spinner } from "./ui/xevrion-loader-set.js";
 
 export const HealthReportView: React.FC<{
   locale: Locale;
@@ -17,6 +18,7 @@ export const HealthReportView: React.FC<{
 }> = ({ locale, ciphers, onOpenCipher }) => {
   const [hibpResults, setHibpResults] = useState<Record<string, number>>({});
   const [checkingHibp, setCheckingHibp] = useState(false);
+  const [hibpCompleted, setHibpCompleted] = useState(false);
   const [hibpStatus, setHibpStatus] = useState<string | null>(null);
 
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
@@ -55,6 +57,7 @@ export const HealthReportView: React.FC<{
 
   const runHibpCheck = async () => {
     setCheckingHibp(true);
+    setHibpCompleted(false);
     setHibpStatus(null);
     const next: Record<string, number> = {};
     try {
@@ -69,8 +72,10 @@ export const HealthReportView: React.FC<{
         }
       }
       setHibpResults(next);
+      setHibpCompleted(true);
       setHibpStatus(t("health.hibpDone"));
     } catch {
+      setHibpCompleted(false);
       setHibpStatus(t("health.hibpOffline"));
     } finally {
       setCheckingHibp(false);
@@ -109,6 +114,38 @@ export const HealthReportView: React.FC<{
           {t("health.checkHibp")}
         </Button>
       </header>
+
+      {(checkingHibp || hibpCompleted) && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-panel border border-border bg-surface px-4 py-3 shadow-panel">
+          <div className="flex items-center gap-3.5">
+            <Spinner
+              done={hibpCompleted && !checkingHibp}
+              label={locale === "en" ? "Checking breaches" : "Comprobando brechas"}
+              doneLabel={locale === "en" ? "Check finished" : "Comprobación finalizada"}
+            />
+            <SkeletonLines
+              done={hibpCompleted && !checkingHibp}
+              title={
+                locale === "en"
+                  ? `HIBP k-anonymity (${activeLogins.length})`
+                  : `HIBP k-anónimo (${activeLogins.length})`
+              }
+              detail={
+                exposedItems.length === 0
+                  ? locale === "en"
+                    ? "No exposed passwords"
+                    : "Sin contraseñas expuestas"
+                  : t("health.badgeExposed", { count: exposedItems.length })
+              }
+              className="w-56"
+            />
+          </div>
+          <IndeterminateBar
+            done={hibpCompleted && !checkingHibp}
+            className="w-36"
+          />
+        </div>
+      )}
 
       {hibpStatus && <Banner variant="info">{hibpStatus}</Banner>}
 
