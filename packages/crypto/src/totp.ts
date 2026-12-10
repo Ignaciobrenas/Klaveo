@@ -205,3 +205,153 @@ export function parseOtpAuthUri(input: string): ParsedOtpAuthUri {
     period: Number(url.searchParams.get("period") ?? "30") || 30,
   };
 }
+
+/**
+ * Calcula el codigo TOTP actual junto con el siguiente codigo del proximo intervalo
+ * y la fraccion de progreso (0..1) para anillos de cuenta atras.
+ */
+export async function generateTotpWithNext(options: TotpOptions): Promise<{
+  code: string;
+  nextCode: string;
+  remainingSeconds: number;
+  period: number;
+  progress: number;
+}> {
+  const period = options.period ?? 30;
+  const nowMs = options.timestampMs ?? Date.now();
+  const current = await generateTotp({ ...options, period, timestampMs: nowMs });
+  const next = await generateTotp({
+    ...options,
+    period,
+    timestampMs: nowMs + period * 1000,
+  });
+
+  return {
+    code: current.code,
+    nextCode: next.code,
+    remainingSeconds: current.remainingSeconds,
+    period,
+    progress: current.remainingSeconds / period,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Decodificador ligero Protobuf para URIs otpauth-migration:// (Google Authenticator)
+// ---------------------------------------------------------------------------
+function readVarint(buf: Uint8Array, pos: number): { value: number; next: number } {
+  let result = 0;
+  let shift = 0;
+  let i = pos;
+  while (i < buf.length) {
+    const byte = buf[i++]!;
+    result |= (byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) break;
+    shift += 7;
+  }
+  return { value: result >>> 0, next: i };
+}
+
+function decodeBase64Standard(input: string): Uint8Array {
+  const normalized = input.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+  const padding = (4 - (normalized.length % 4)) % 4;
+  const binary = atob(normalized + "=".repeat(padding));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function parseMigrationOtpParam(chunk: Uint8Array): ParsedOtpAuthUri | null {
+  const decoder = new TextDecoder();
+  let secretBytes: Uint8Array | null = null;
+  let name = "";
+  let issuer = "";
+  let algorithm: TotpAlgorithm = "SHA-1";
+  let digits = 6;
+  let i = 0;
+
+  while (i < chunk.length) {
+    const tag = readVarint(chunk, i);
+    i = tag.next;
+    const fieldNumber = tag.value >>> 3;
+    const wireType = tag.value & 0x07;
+
+    if (wireType === 2) {
+      const len = readVarint(chunk, i);
+      i = len.next;
+      const slice = chunk.subarray(i, i + len.value);
+      i += len.value;
+      if (fieldNumber === 1) secretBytes = slice;
+      else if (fieldNumber === 2) name = decoder.decode(slice);
+      else if (fieldNumber === 3) issuer = decoder.decode(slice);
+    } else if (wireType === 0) {
+      const val = readVarint(chunk, i);
+      i = val.next;
+      if (fieldNumber === 4) {
+        algorithm = val.value === 2 ? "SHA-256" : val.value === 3 ? "SHA-512" : "SHA-1";
+      } else if (fieldNumber === 5) {
+        digits = val.value === 2 ? 8 : 6;
+      }
+    } else {
+      break;
+    }
+  }
+
+  if (!secretBytes || secretBytes.length === 0) return null;
+  const cleanIssuer = issuer || (name.includes(":") ? name.split(":")[0]! : "Cuenta 2FA");
+  return {
+    type: "totp",
+    label: name || cleanIssuer,
+    issuer: cleanIssuer,
+    secret: bytesToBase32(secretBytes),
+    algorithm,
+    digits,
+    period: 30,
+  };
+}
+
+/**
+ * Analiza una URI de migracion por lotes de Google Authenticator (`otpauth-migration://offline?data=...`)
+ * o una URI `otpauth://totp/...` individual devolviendo la lista de cuentas TOTP extraidas.
+ */
+export function parseAnyOtpAuthInput(input: string): ParsedOtpAuthUri[] {
+  const trimmed = input.trim();
+  if (!trimmed) return [];
+
+  if (trimmed.toLowerCase().startsWith("otpauth-migration://")) {
+    const url = new URL(trimmed);
+    const dataParam = url.searchParams.get("data");
+    if (!dataParam) {
+      throw new Error("La URI otpauth-migration no contiene el parametro data");
+    }
+    const payload = decodeBase64Standard(dataParam);
+    const results: ParsedOtpAuthUri[] = [];
+    let i = 0;
+
+    while (i < payload.length) {
+      const tag = readVarint(payload, i);
+      i = tag.next;
+      const fieldNumber = tag.value >>> 3;
+      const wireType = tag.value & 0x07;
+
+      if (wireType === 2) {
+        const len = readVarint(payload, i);
+        i = len.next;
+        const slice = payload.subarray(i, i + len.value);
+        i += len.value;
+        if (fieldNumber === 1) {
+          const parsed = parseMigrationOtpParam(slice);
+          if (parsed) results.push(parsed);
+        }
+      } else if (wireType === 0) {
+        i = readVarint(payload, i).next;
+      } else {
+        break;
+      }
+    }
+    return results;
+  }
+
+  return [parseOtpAuthUri(trimmed)];
+}

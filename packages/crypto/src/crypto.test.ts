@@ -25,8 +25,10 @@ import {
   generateProtectedUserKey,
   generateTotp,
   generateTotpSecret,
+  generateTotpWithNext,
   generateUserRsaKeyPair,
   hexToBytes,
+  parseAnyOtpAuthInput,
   parseHibpRangeResponse,
   parseOtpAuthUri,
   rewrapCipherKey,
@@ -305,6 +307,32 @@ describe("Generador, TOTP, fortaleza y HIBP", () => {
     expect(remainingSeconds).toBeLessThanOrEqual(30);
     expect(await verifyTotp(code, { secret, timestampMs: now })).toBe(true);
     expect(await verifyTotp("000000", { secret, timestampMs: now })).toBe(false);
+
+    // Probar siguiente codigo y progreso
+    const withNext = await generateTotpWithNext({ secret, timestampMs: now });
+    expect(withNext.code).toBe(code);
+    expect(withNext.nextCode).toMatch(/^\d{6}$/);
+    expect(withNext.progress).toBeGreaterThan(0);
+    expect(withNext.progress).toBeLessThanOrEqual(1);
+
+    // Probar decodificador Protobuf otpauth-migration:// (Google Authenticator)
+    const rawSecret = utf8ToBytes("1234567890");
+    const nameBytes = utf8ToBytes("GitHub:ignacio@empresa.es");
+    const issuerBytes = utf8ToBytes("GitHub");
+    const inner = new Uint8Array([
+      0x0a, rawSecret.length, ...rawSecret,
+      0x12, nameBytes.length, ...nameBytes,
+      0x1a, issuerBytes.length, ...issuerBytes,
+      0x20, 0x01, // SHA1
+      0x28, 0x01, // 6 digitos
+    ]);
+    const outer = new Uint8Array([0x0a, inner.length, ...inner]);
+    const b64 = btoa(String.fromCharCode(...outer));
+    const migrated = parseAnyOtpAuthInput(`otpauth-migration://offline?data=${encodeURIComponent(b64)}`);
+    expect(migrated).toHaveLength(1);
+    expect(migrated[0]!.issuer).toBe("GitHub");
+    expect(migrated[0]!.label).toBe("GitHub:ignacio@empresa.es");
+    expect(migrated[0]!.secret).toBe(bytesToBase32(rawSecret));
   });
 
   it("evalua fortaleza localmente y calcula hash k-anonimo HIBP", async () => {

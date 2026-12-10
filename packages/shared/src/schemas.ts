@@ -115,6 +115,14 @@ export const decryptedCipherDataSchema = z.object({
       totpSecret: z.string().max(512).optional(),
       uris: z.array(cipherUriSchema).default([]),
       passwordUpdatedAt: z.string().optional(),
+      passwordHistory: z
+        .array(
+          z.object({
+            password: z.string(),
+            changedAt: z.string(),
+          }),
+        )
+        .optional(),
     })
     .optional(),
   card: z
@@ -145,6 +153,22 @@ export const decryptedCipherDataSchema = z.object({
 });
 
 export type DecryptedCipherData = z.infer<typeof decryptedCipherDataSchema>;
+
+// Cuenta del autenticador 2FA interno (independiente o enlazada a un acceso de la boveda)
+export const authenticatorAccountSchema = z.object({
+  id: z.string(),
+  issuer: z.string().min(1).max(120),
+  accountName: z.string().max(200).default(""),
+  secret: z.string().min(8).max(512),
+  algorithm: z.enum(["SHA-1", "SHA-256", "SHA-512"]).default("SHA-1"),
+  digits: z.union([z.literal(6), z.literal(8)]).default(6),
+  period: z.number().int().min(15).max(120).default(30),
+  pinned: z.boolean().default(false),
+  linkedCipherId: z.string().nullable().default(null),
+  createdAt: z.string(),
+});
+
+export type AuthenticatorAccount = z.infer<typeof authenticatorAccountSchema>;
 
 // ---------------------------------------------------------------------------
 // Payloads cifrados de la API de boveda
