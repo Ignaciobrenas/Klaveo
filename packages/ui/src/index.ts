@@ -5,3 +5,4 @@ export * from "./components/Primitives.js";
 export * from "./components/Secrets.js";
 export * from "./components/Overlays.js";
 export * from "./components/ThemeLocaleControls.js";
+export * from "./components/Motion.js";

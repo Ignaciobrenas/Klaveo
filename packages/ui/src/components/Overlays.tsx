@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { cn } from "../utils.js";
 import { Checkbox } from "./Primitives.js";
@@ -276,26 +277,32 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         aria-live="polite"
         className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm"
       >
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="flex items-center justify-between gap-3 rounded-panel border border-border bg-raised px-4 py-3 text-[13px] text-text shadow-lg"
-          >
-            <span>{t.message}</span>
-            {t.onUndo && (
-              <button
-                type="button"
-                onClick={() => {
-                  t.onUndo?.();
-                  setToasts((prev) => prev.filter((x) => x.id !== t.id));
-                }}
-                className="shrink-0 font-medium text-accent hover:underline cursor-pointer"
-              >
-                {t.undoLabel ?? "Deshacer"}
-              </button>
-            )}
-          </div>
-        ))}
+        <AnimatePresence initial={false}>
+          {toasts.map((t) => (
+            <motion.div
+              key={t.id}
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: [0.25, 0.1, 0.25, 1] }}
+              className="flex items-center justify-between gap-3 rounded-panel border border-border klaveo-glass px-4 py-3 text-[13px] text-text shadow-elevated"
+            >
+              <span>{t.message}</span>
+              {t.onUndo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.onUndo?.();
+                    setToasts((prev) => prev.filter((x) => x.id !== t.id));
+                  }}
+                  className="shrink-0 font-medium text-accent hover:underline cursor-pointer"
+                >
+                  {t.undoLabel ?? "Deshacer"}
+                </button>
+              )}
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </ToastContext.Provider>
   );

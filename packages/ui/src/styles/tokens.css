@@ -1,4 +1,4 @@
-/* Tokens de diseno de Klaveo: paleta verde bosque (oscuro y claro), bordes redondeados y color-scheme nativo */
+/* Tokens de diseno de Klaveo: paleta verde bosque (oscuro y claro), bordes redondeados, glassmorfismo sutil y animaciones */
 
 :root {
   /* Radios modernos y armonicos en toda la jerarquia */
@@ -10,6 +10,7 @@
   /* Tema oscuro (Abeto / Musgo / Pino / Bosque / Esmeralda / Menta) */
   --bg: #0F1D17;
   --surface: #15271F;
+  --surface-glass: rgba(21, 39, 31, 0.84);
   --raised: #1B3228;
   --border: #264236;
   --text: #E4EEE8;
@@ -20,8 +21,10 @@
   --danger: #E0675F;
   --warning: #D4A24A;
   --info: #5AA3C7;
-  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.22);
-  --shadow-elevated: 0 12px 36px rgba(0, 0, 0, 0.45);
+  --ambient-glow: rgba(46, 139, 98, 0.14);
+  --ambient-glow-2: rgba(124, 203, 162, 0.07);
+  --shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.30), 0 10px 28px rgba(0, 0, 0, 0.24);
+  --shadow-elevated: 0 16px 44px rgba(0, 0, 0, 0.48);
   --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 
   color-scheme: light dark;
@@ -34,6 +37,7 @@
   :root:not([data-theme="dark"]) {
     --bg: #F4F7F5;
     --surface: #FFFFFF;
+    --surface-glass: rgba(255, 255, 255, 0.86);
     --raised: #EDF3EF;
     --border: #D9E4DD;
     --text: #12241B;
@@ -44,8 +48,10 @@
     --danger: #B3382F;
     --warning: #8A5F10;
     --info: #2A6E94;
-    --shadow-panel: 0 1px 2px rgba(18, 36, 27, 0.05), 0 6px 20px rgba(18, 36, 27, 0.06);
-    --shadow-elevated: 0 14px 36px rgba(18, 36, 27, 0.14);
+    --ambient-glow: rgba(30, 122, 83, 0.08);
+    --ambient-glow-2: rgba(30, 122, 83, 0.04);
+    --shadow-panel: 0 1px 2px rgba(18, 36, 27, 0.05), 0 8px 24px rgba(18, 36, 27, 0.06);
+    --shadow-elevated: 0 18px 42px rgba(18, 36, 27, 0.14);
   }
 }
 
@@ -53,6 +59,7 @@
 :root[data-theme="light"] {
   --bg: #F4F7F5;
   --surface: #FFFFFF;
+  --surface-glass: rgba(255, 255, 255, 0.86);
   --raised: #EDF3EF;
   --border: #D9E4DD;
   --text: #12241B;
@@ -63,8 +70,10 @@
   --danger: #B3382F;
   --warning: #8A5F10;
   --info: #2A6E94;
-  --shadow-panel: 0 1px 2px rgba(18, 36, 27, 0.05), 0 6px 20px rgba(18, 36, 27, 0.06);
-  --shadow-elevated: 0 14px 36px rgba(18, 36, 27, 0.14);
+  --ambient-glow: rgba(30, 122, 83, 0.08);
+  --ambient-glow-2: rgba(30, 122, 83, 0.04);
+  --shadow-panel: 0 1px 2px rgba(18, 36, 27, 0.05), 0 8px 24px rgba(18, 36, 27, 0.06);
+  --shadow-elevated: 0 18px 42px rgba(18, 36, 27, 0.14);
   color-scheme: light;
 }
 
@@ -107,6 +116,21 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Fondo ambiental sutil verde esmeralda compatible con oscuro y claro */
+.klaveo-ambient {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(640px circle at 12% 0%, var(--ambient-glow), transparent 65%),
+    radial-gradient(520px circle at 88% 100%, var(--ambient-glow-2), transparent 60%);
+}
+
+/* Superficie translucida para dialogos, toasts y barras flotantes */
+.klaveo-glass {
+  background-color: var(--surface-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
 /* Clases tipograficas semanticas */
 .text-body {
   font-size: 14px;
@@ -138,14 +162,25 @@ body {
   box-shadow: var(--focus-ring);
 }
 
-/* Respeto estricto a reduccion de movimiento */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+/* Linea animada para escaner QR (opt-in solo cuando el usuario permite movimiento) */
+@keyframes klaveo-scan-sweep {
+  0%,
+  100% {
+    transform: translateY(0%);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(100%);
+    opacity: 1;
+  }
+}
+
+.klaveo-scan-line {
+  transform: translateY(50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .klaveo-scan-line {
+    animation: klaveo-scan-sweep 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   }
 }
