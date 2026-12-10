@@ -59,7 +59,7 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/klaveo-api:latest
 
       - name: Escaneo de vulnerabilidades Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ghcr.io/${{ github.repository_owner }}/klaveo-api:${{ github.ref_name }}
           severity: CRITICAL,HIGH
