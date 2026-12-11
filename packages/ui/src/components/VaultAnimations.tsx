@@ -28,18 +28,7 @@ export const VaultSafeDial: React.FC<VaultSafeDialProps> = ({
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      {/* Halo ambiental sutil */}
-      <motion.div
-        className="absolute inset-0 rounded-full"
-        animate={{
-          boxShadow: isUnlocking
-            ? "0 0 28px rgba(124, 203, 162, 0.42)"
-            : isUnlocked
-              ? "0 0 22px rgba(46, 139, 98, 0.35)"
-              : "0 0 14px rgba(46, 139, 98, 0.16)",
-        }}
-        transition={{ duration: 0.4 }}
-      />
+      {/* Sin halo ambiental ni gradientes (estilo plano Bitwarden) */}
 
       <svg width={size} height={size} viewBox="0 0 64 64" fill="none">
         {/* Marco exterior de la caja fuerte */}

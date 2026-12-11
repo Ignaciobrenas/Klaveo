@@ -29,12 +29,11 @@ export const Dialog: React.FC<DialogProps> = ({
 }) => (
   <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm klaveo-reveal" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/55 klaveo-reveal" />
       <DialogPrimitive.Content
         className={cn(
           "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden",
           "rounded-panel border border-border bg-surface p-6 text-text shadow-elevated klaveo-reveal",
-          "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-accent/55 before:to-transparent",
           maxWidthClass,
         )}
       >
