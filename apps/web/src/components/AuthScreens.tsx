@@ -120,7 +120,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                   ? t("auth.unlockTitle")
                   : t("auth.loginTitle")}
             </h1>
-            {loading && <VaultSafeDial state="unlocking" size={28} />}
+            <VaultSafeDial state={loading ? "unlocking" : "locked"} size={48} />
           </div>
 
         {mode === "unlock" && lockedEmail && (
