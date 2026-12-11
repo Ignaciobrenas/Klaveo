@@ -430,11 +430,11 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onSelectId(item.id);
                     }
                   }}
-                  className={`group flex w-full items-center gap-3 rounded-card border px-3 ${
+                  className={`relative group flex w-full items-center gap-3 rounded-card border px-3 ${
                     compactDensity ? "py-1.5" : "py-2.5"
                   } text-left transition-all duration-150 cursor-pointer ${
                     selected
-                      ? "bg-raised border-accent/45 shadow-sm"
+                      ? "bg-raised border-accent/50 shadow-sm before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r-full before:bg-accent"
                       : "border-transparent hover:bg-surface hover:border-border"
                   }`}
                 >

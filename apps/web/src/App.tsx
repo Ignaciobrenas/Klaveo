@@ -820,6 +820,10 @@ function KlaveoWebAppInner() {
                 locale={locale}
                 prefs={prefs}
                 twoFactorEnabled={engineRef.current.currentUser?.twoFactorEnabled ?? false}
+                kdfParams={engineRef.current.currentUser?.kdfParams}
+                publicKey={engineRef.current.currentUser?.publicKey}
+                cacheIntegrityVerified={engineRef.current.cacheIntegrityVerified}
+                onGenerateRecoveryKit={(pw) => engineRef.current.generateRecoveryKit(pw)}
                 onEnableTotp={() => engineRef.current.sdk.enableTotp()}
                 onVerifyTotp={async (code) => {
                   const res = await engineRef.current.sdk.verifyTotp(code);

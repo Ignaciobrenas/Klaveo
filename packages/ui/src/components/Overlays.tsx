@@ -29,17 +29,18 @@ export const Dialog: React.FC<DialogProps> = ({
 }) => (
   <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm klaveo-reveal" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2",
-          "rounded-panel border border-border bg-surface p-6 text-text shadow-elevated",
+          "fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-hidden",
+          "rounded-panel border border-border bg-surface p-6 text-text shadow-elevated klaveo-reveal",
+          "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-accent/55 before:to-transparent",
           maxWidthClass,
         )}
       >
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <DialogPrimitive.Title className="text-[18px] font-semibold text-text">
+            <DialogPrimitive.Title className="text-[18px] font-semibold tracking-tight text-text">
               {title}
             </DialogPrimitive.Title>
             {description && (
@@ -50,7 +51,7 @@ export const Dialog: React.FC<DialogProps> = ({
           </div>
           <DialogPrimitive.Close
             aria-label="Cerrar dialogo"
-            className="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-control text-muted transition-colors hover:bg-raised hover:text-text cursor-pointer"
           >
             <X className="h-4 w-4" strokeWidth={1.5} />
           </DialogPrimitive.Close>

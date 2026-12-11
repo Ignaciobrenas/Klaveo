@@ -92,7 +92,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         initial={{ opacity: 0, y: 12, scale: 0.985 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
-        className="relative z-10 w-full max-w-[432px] overflow-hidden rounded-panel border border-border klaveo-glass p-7 shadow-elevated"
+        className="relative z-10 w-full max-w-[432px] overflow-hidden rounded-panel border border-border klaveo-glass p-7 shadow-elevated before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-accent/60 before:to-transparent"
       >
         {loading && (
           <div className="absolute inset-x-0 top-0">
@@ -261,6 +261,20 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
               </button>
             </span>
           )}
+        </div>
+
+        {/* Telemetria criptografica discreta */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-mono text-muted/85">
+          <span className="inline-flex items-center gap-1 rounded-pill border border-border/80 bg-bg/70 px-2 py-0.5">
+            <ShieldCheck className="h-3 w-3 text-accent" strokeWidth={1.6} />
+            Argon2id 64 MiB
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-pill border border-border/80 bg-bg/70 px-2 py-0.5">
+            AES-256-GCM v2
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-pill border border-border/80 bg-bg/70 px-2 py-0.5">
+            Zero-Knowledge
+          </span>
         </div>
       </motion.div>
     </div>
