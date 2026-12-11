@@ -25,6 +25,9 @@ export default defineConfig({
     permissions: ["storage", "alarms", "contextMenus", "idle", "tabs", "clipboardWrite"],
     host_permissions: ["http://localhost/*", "http://127.0.0.1/*"],
     optional_host_permissions: ["https://*/*", "http://*/*"],
+    content_security_policy: {
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';",
+    },
     commands: {
       _execute_action: {
         suggested_key: { default: "Ctrl+Shift+Y" },

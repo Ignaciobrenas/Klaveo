@@ -821,6 +821,7 @@ export default defineBackground(() => {
           const cachedVault = await getEncryptedVault();
 
           // 1. Intentar autenticacion y sincronizacion en vivo contra la API Klaveo
+          let lastApiError: string | null = null;
           try {
             const client = new KlaveoClient({ baseUrl: serverUrl });
             const pre = await client.prelogin(cleanEmail);
@@ -886,6 +887,7 @@ export default defineBackground(() => {
             return;
           } catch (apiErr) {
             const errObj = apiErr as { statusCode?: number; code?: string; message?: string };
+            lastApiError = errObj?.message ?? String(apiErr);
             if (errObj.code === "AUTH_2FA_REQUIRED") {
               sendResponse({
                 ok: false,
@@ -910,7 +912,9 @@ export default defineBackground(() => {
           if (!cachedVault || cachedVault.email.toLowerCase() !== cleanEmail) {
             sendResponse({
               ok: false,
-              error: "No existe una cuenta con ese correo. Crea una cuenta nueva o revisa la URL del servidor.",
+              error: lastApiError
+                ? `No se pudo iniciar sesión en ${serverUrl}: ${lastApiError}`
+                : "No existe una cuenta con ese correo. Crea una cuenta nueva o revisa la URL del servidor.",
             } satisfies AuthActionResponse);
             return;
           }
