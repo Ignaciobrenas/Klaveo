@@ -15,6 +15,7 @@ import {
   LocaleToggle,
   PasswordField,
   ThemeToggle,
+  VaultSafeDial,
 } from "@klaveo/ui";
 
 export interface AdminSessionInfo {
@@ -104,8 +105,11 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
         transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
         className="relative z-10 w-full max-w-[432px] rounded-panel border border-border klaveo-glass p-7 shadow-elevated"
       >
-        <div className="mb-5 flex items-center justify-between">
-          <KlaveoLogo size={24} showWordmark />
+        <div className="mb-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <VaultSafeDial state={loading ? "unlocking" : "locked"} size={44} />
+            <KlaveoLogo size={22} showWordmark />
+          </div>
           <Badge variant="primary">
             <Shield className="mr-1 inline h-3 w-3" strokeWidth={1.5} />
             {t("admin.badge")}

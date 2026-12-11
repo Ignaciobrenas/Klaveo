@@ -1,9 +1,10 @@
 // Pantallas de inicio de sesion (con selector 2FA), registro y desbloqueo de boveda con tema e i18n completo
 import React, { useState } from "react";
 import { motion } from "framer-motion";
-import { KeyRound, Lock, ShieldCheck, Smartphone } from "lucide-react";
+import { KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { type Locale, translate } from "@klaveo/shared";
 import {
+  AnimatedPadlock,
   AnimatedTabs,
   AuthSmokeBackdrop,
   Banner,
@@ -15,6 +16,7 @@ import {
   PasswordField,
   type ThemeMode,
   ThemeToggle,
+  VaultSafeDial,
 } from "@klaveo/ui";
 import { IndeterminateBar, PulseDots } from "./ui/xevrion-loader-set.js";
 
@@ -100,11 +102,14 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
             />
           </div>
         )}
-        <div className="mb-6 flex items-center justify-between">
-          <KlaveoLogo size={26} showWordmark />
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <VaultSafeDial state={loading ? "unlocking" : "locked"} size={48} />
+            <KlaveoLogo size={24} showWordmark />
+          </div>
           {mode === "unlock" && (
             <span className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-raised px-2.5 py-0.5 text-caption">
-              <Lock className="h-3.5 w-3.5 text-accent" strokeWidth={1.5} />
+              <AnimatedPadlock locked size={14} />
               {t("auth.lockedBadge")}
             </span>
           )}

@@ -33,6 +33,8 @@ import {
 import { type CipherType, type DecryptedCipherData, isInsecureUrl, type Locale, translate } from "@klaveo/shared";
 import {
   AnimatedPage,
+  AnimatedPadlock,
+  BitwardenCipherAvatar,
   Button,
   Dialog,
   EmptyState,
@@ -43,6 +45,7 @@ import {
   SpotlightCard,
   Textarea,
   TotpRing,
+  VaultSafeDial,
 } from "@klaveo/ui";
 import type { VaultCipher, VaultFolder } from "../state/vaultStore.js";
 
@@ -64,15 +67,14 @@ export interface VaultWorkspaceProps {
   onOpenCommandPalette: () => void;
 }
 
-type FilterKey = "all" | "favorites" | "recent" | "trash" | `folder:${string}`;
+type FilterKey =
+  | "all"
+  | "favorites"
+  | "recent"
+  | "trash"
+  | `type:${CipherType}`
+  | `folder:${string}`;
 type SecurityChip = "all" | "2fa" | "weak" | "http";
-
-function CipherTypeIcon({ type }: { type: CipherType }) {
-  if (type === "card") return <CreditCard className="h-4 w-4 text-accent" strokeWidth={1.5} />;
-  if (type === "identity") return <User className="h-4 w-4 text-accent" strokeWidth={1.5} />;
-  if (type === "note") return <FileText className="h-4 w-4 text-accent" strokeWidth={1.5} />;
-  return <KeyRound className="h-4 w-4 text-accent" strokeWidth={1.5} />;
-}
 
 export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   locale,
@@ -115,6 +117,9 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         if (filter === "trash") return Boolean(c.deletedAt);
         if (c.deletedAt) return false;
         if (filter === "favorites") return c.favorite;
+        if (filter.startsWith("type:")) {
+          return c.type === filter.slice(5);
+        }
         if (filter.startsWith("folder:")) {
           return c.folderId === filter.slice(7);
         }
@@ -204,13 +209,28 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
 
   return (
     <div className="grid h-full grid-cols-1 lg:grid-cols-[216px_310px_1fr] overflow-hidden">
-      {/* Columna 1: Filtros y carpetas */}
+      {/* Columna 1: Filtros y carpetas estilo Bitwarden */}
       <aside className="flex flex-col border-b lg:border-b-0 lg:border-r border-border bg-surface p-3 overflow-y-auto">
         <div className="flex flex-col gap-1">
           {[
-            { key: "all" as const, label: t("vault.all"), icon: KeyRound },
-            { key: "favorites" as const, label: t("vault.favorites"), icon: Star },
-            { key: "recent" as const, label: t("vault.recent"), icon: Clock },
+            {
+              key: "all" as const,
+              label: t("vault.all"),
+              icon: KeyRound,
+              count: ciphers.filter((c) => !c.deletedAt).length,
+            },
+            {
+              key: "favorites" as const,
+              label: t("vault.favorites"),
+              icon: Star,
+              count: ciphers.filter((c) => !c.deletedAt && c.favorite).length,
+            },
+            {
+              key: "recent" as const,
+              label: t("vault.recent"),
+              icon: Clock,
+              count: ciphers.filter((c) => !c.deletedAt).length,
+            },
           ].map((item) => {
             const Icon = item.icon;
             const active = filter === item.key;
@@ -219,12 +239,50 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => setFilter(item.key)}
-                className={`flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
+                className={`flex h-9 items-center justify-between gap-2 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active ? "bg-raised text-text font-medium" : "text-muted hover:bg-raised/60 hover:text-text"
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                <span className="text-[11px] font-mono text-muted">{item.count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-5 px-3 text-[12px] font-medium text-muted">
+          {t("vault.itemType")}
+        </div>
+        <div className="mt-1 flex flex-col gap-0.5">
+          {(
+            [
+              { type: "login" as const, label: t("vault.typeLogin"), icon: KeyRound },
+              { type: "card" as const, label: t("vault.typeCard"), icon: CreditCard },
+              { type: "identity" as const, label: t("vault.typeIdentity"), icon: User },
+              { type: "note" as const, label: t("vault.typeNote"), icon: FileText },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const key: FilterKey = `type:${item.type}`;
+            const active = filter === key;
+            const count = ciphers.filter((c) => !c.deletedAt && c.type === item.type).length;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`flex h-8 items-center justify-between gap-2 rounded-control px-3 text-[12.5px] transition-colors cursor-pointer ${
+                  active ? "bg-raised text-text font-medium" : "text-muted hover:bg-raised/60 hover:text-text"
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                <span className="text-[11px] font-mono text-muted">{count}</span>
               </button>
             );
           })}
@@ -380,9 +438,12 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       : "border-transparent hover:bg-surface hover:border-border"
                   }`}
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-border bg-surface">
-                    <CipherTypeIcon type={item.type} />
-                  </div>
+                  <BitwardenCipherAvatar
+                    name={item.data.name}
+                    type={item.type}
+                    uri={item.data.login?.uris[0]?.uri}
+                    size="sm"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span
@@ -481,7 +542,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
       <section className="flex flex-col overflow-y-auto bg-bg p-6">
         {!activeCipher ? (
           <EmptyState
-            icon={<KeyRound className="h-5 w-5" strokeWidth={1.5} />}
+            icon={<VaultSafeDial state="unlocked" size={56} />}
             title={t("vault.selectItemTitle")}
             description={t("vault.selectItemDesc")}
           />
@@ -493,11 +554,23 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
             <SpotlightCard className="flex flex-col gap-5 p-6">
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
               <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-card border border-border bg-raised">
-                  <CipherTypeIcon type={activeCipher.type} />
-                </div>
+                <BitwardenCipherAvatar
+                  name={activeCipher.data.name}
+                  type={activeCipher.type}
+                  uri={activeCipher.data.login?.uris[0]?.uri}
+                  size="md"
+                />
                 <div>
-                  <h2 className="text-title text-text">{activeCipher.data.name}</h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-title text-text">{activeCipher.data.name}</h2>
+                    <span
+                      title="AES-256-GCM"
+                      className="inline-flex items-center gap-1 rounded-pill border border-border bg-bg px-2 py-0.5 text-[10px] font-mono text-accent"
+                    >
+                      <AnimatedPadlock locked={false} size={12} />
+                      AES-256
+                    </span>
+                  </div>
                   <p className="text-caption">
                     {activeCipher.data.login?.uris[0]?.uri ||
                       (activeCipher.type === "card"
