@@ -506,8 +506,29 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
 
     return reply.send({
       secret,
-      otpauthUri: `otpauth://totp/Klaveo:${encodeURIComponent(auth.email)}?secret=${secret}&issuer=Klaveo`,
+      otpauthUri: `otpauth://totp/Klaveo:${encodeURIComponent(auth.email)}?secret=${secret}&issuer=Klaveo&algorithm=SHA1&digits=6&period=30`,
     });
+  });
+
+  app.post("/v1/2fa/totp/disable", async (request, reply) => {
+    const auth = ctx.requireAuth(request, reply);
+    if (!auth) return;
+
+    const remaining = (ctx.store.twoFactor.get(auth.sub) ?? []).filter((f) => f.type !== "totp");
+    const hasWebauthn = remaining.some((f) => f.type === "webauthn" && f.enabledAt);
+    ctx.store.twoFactor.set(
+      auth.sub,
+      hasWebauthn ? remaining : remaining.filter((f) => f.type !== "recovery"),
+    );
+
+    ctx.store.recordEvent({
+      actorId: auth.sub,
+      actorEmail: auth.email,
+      type: "2fa.totp_disabled",
+      ip: request.ip,
+    });
+
+    return reply.send({ enabled: false });
   });
 
   app.post("/v1/2fa/totp/verify", async (request, reply) => {

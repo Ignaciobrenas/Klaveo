@@ -168,6 +168,12 @@ export class KlaveoClient {
     });
   }
 
+  public disableTotp() {
+    return this.request<{ enabled: boolean }>("/v1/2fa/totp/disable", {
+      method: "POST",
+    });
+  }
+
   public async register(payload: {
     email: string;
     name?: string;

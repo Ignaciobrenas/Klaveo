@@ -793,6 +793,21 @@ function KlaveoWebAppInner() {
                 theme={theme}
                 locale={locale}
                 autoLockMinutes={autoLockMinutes}
+                twoFactorEnabled={engineRef.current.currentUser?.twoFactorEnabled ?? false}
+                onEnableTotp={() => engineRef.current.sdk.enableTotp()}
+                onVerifyTotp={async (code) => {
+                  const res = await engineRef.current.sdk.verifyTotp(code);
+                  if (engineRef.current.currentUser) {
+                    engineRef.current.currentUser.twoFactorEnabled = res.enabled;
+                  }
+                  return res;
+                }}
+                onDisableTotp={async () => {
+                  await engineRef.current.sdk.disableTotp();
+                  if (engineRef.current.currentUser) {
+                    engineRef.current.currentUser.twoFactorEnabled = false;
+                  }
+                }}
                 onThemeChange={setTheme}
                 onLocaleChange={setLocale}
                 onAutoLockChange={setAutoLockMinutes}
