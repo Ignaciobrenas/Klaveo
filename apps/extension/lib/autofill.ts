@@ -165,6 +165,129 @@ export function fillInputSafely(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+export interface DetectedCardFields {
+  cardholderInput: HTMLInputElement | null;
+  numberInput: HTMLInputElement | null;
+  expMonthInput: HTMLInputElement | HTMLSelectElement | null;
+  expYearInput: HTMLInputElement | HTMLSelectElement | null;
+  expCombinedInput: HTMLInputElement | null;
+  cvvInput: HTMLInputElement | null;
+}
+
+export interface CardFillPayload {
+  cardholderName: string;
+  number: string;
+  expMonth: string;
+  expYear: string;
+  code: string;
+}
+
+/**
+ * Detecta campos de tarjeta de pago (titular, numero, caducidad y CVV) visibles en el formulario.
+ */
+export function detectCardFields(root: Document | ShadowRoot = document): DetectedCardFields {
+  const inputs = collectInputsDeep(root).filter(
+    (input) => !input.disabled && !input.readOnly && isElementTrulyVisible(input),
+  );
+  const selects = Array.from(root.querySelectorAll("select")).filter(
+    (s) => !s.disabled && isElementTrulyVisible(s),
+  );
+
+  const hintOf = (el: HTMLElement) =>
+    `${el.getAttribute("autocomplete") ?? ""} ${el.getAttribute("name") ?? ""} ${el.id} ${el.getAttribute("placeholder") ?? ""} ${el.getAttribute("aria-label") ?? ""}`.toLowerCase();
+
+  const numberInput =
+    inputs.find((i) => /(cc-number|cardnumber|card-number|card_number|numero.?tarjeta|pan)/.test(hintOf(i))) ??
+    null;
+  const cardholderInput =
+    inputs.find((i) => /(cc-name|cardholder|card-name|titular|name.?on.?card)/.test(hintOf(i))) ??
+    null;
+  const cvvInput =
+    inputs.find((i) => /(cc-csc|cvv|cvc|security.?code|codigo.?seguridad)/.test(hintOf(i))) ??
+    null;
+  const expCombinedInput =
+    inputs.find((i) => /(cc-exp\b|expir|mm\s*\/\s*yy|caducidad)/.test(hintOf(i)) && !/(month|mes|year|ano|año)/.test(hintOf(i))) ??
+    null;
+
+  const allControls: Array<HTMLInputElement | HTMLSelectElement> = [...inputs, ...selects];
+  const expMonthInput =
+    allControls.find((el) => /(cc-exp-month|exp.?month|mes.?caduc)/.test(hintOf(el))) ?? null;
+  const expYearInput =
+    allControls.find((el) => /(cc-exp-year|exp.?year|ano.?caduc|año.?caduc)/.test(hintOf(el))) ?? null;
+
+  return {
+    cardholderInput,
+    numberInput,
+    expMonthInput,
+    expYearInput,
+    expCombinedInput,
+    cvvInput,
+  };
+}
+
+function fillSelectSafely(select: HTMLSelectElement, value: string): void {
+  const clean = value.trim();
+  const padded = clean.padStart(2, "0");
+  const shortYear = clean.length === 4 ? clean.slice(-2) : clean;
+  const match = Array.from(select.options).find(
+    (opt) =>
+      opt.value === clean ||
+      opt.value === padded ||
+      opt.value === shortYear ||
+      opt.text.trim() === clean ||
+      opt.text.trim() === padded,
+  );
+  if (match) {
+    select.value = match.value;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
+/**
+ * Rellena una tarjeta de pago en el formulario activo (estilo Bitwarden).
+ */
+export function fillCardFields(card: CardFillPayload, root: Document | ShadowRoot = document): boolean {
+  const fields = detectCardFields(root);
+  let filledAny = false;
+
+  if (fields.cardholderInput && card.cardholderName) {
+    fillInputSafely(fields.cardholderInput, card.cardholderName);
+    filledAny = true;
+  }
+  if (fields.numberInput && card.number) {
+    fillInputSafely(fields.numberInput, card.number);
+    filledAny = true;
+  }
+  if (fields.expCombinedInput && card.expMonth && card.expYear) {
+    const yy = card.expYear.length === 4 ? card.expYear.slice(-2) : card.expYear;
+    fillInputSafely(fields.expCombinedInput, `${card.expMonth.padStart(2, "0")}/${yy}`);
+    filledAny = true;
+  }
+  if (fields.expMonthInput && card.expMonth) {
+    if (fields.expMonthInput instanceof HTMLSelectElement) {
+      fillSelectSafely(fields.expMonthInput, card.expMonth);
+    } else {
+      fillInputSafely(fields.expMonthInput, card.expMonth.padStart(2, "0"));
+    }
+    filledAny = true;
+  }
+  if (fields.expYearInput && card.expYear) {
+    if (fields.expYearInput instanceof HTMLSelectElement) {
+      fillSelectSafely(fields.expYearInput, card.expYear);
+    } else {
+      fillInputSafely(fields.expYearInput, card.expYear);
+    }
+    filledAny = true;
+  }
+  if (fields.cvvInput && card.code) {
+    fillInputSafely(fields.cvvInput, card.code);
+    filledAny = true;
+  }
+
+  return filledAny;
+}
+
 /**
  * Rellena un codigo 2FA/TOTP tanto en campos unicos como en cuadriculas de 6-8 cajas separadas.
  */

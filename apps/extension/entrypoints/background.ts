@@ -3,12 +3,13 @@ import {
   base64UrlToBytes,
   buildCipherAad,
   bytesToBase64Url,
+  constantTimeEqual,
   createCipherKey,
   createKdfParams,
   decryptBytes,
   decryptJson,
   deriveMasterKeys,
-  encryptJson,
+  encryptJsonPadded,
   generatePassword,
   generateProtectedUserKey,
   generateTotp,
@@ -16,7 +17,10 @@ import {
   importSymmetricKey,
   type KdfParams,
   parseAnyOtpAuthInput,
+  RSA_DEFAULT_MODULUS_BITS,
   unwrapCipherKey,
+  utf8ToBytes,
+  zeroize,
 } from "@klaveo/crypto";
 import { KlaveoClient } from "@klaveo/sdk";
 import { type DecryptedCipherData, matchUri, migrateExtensionSettings } from "@klaveo/shared";
@@ -31,14 +35,18 @@ import {
 } from "../lib/messages";
 
 const LOCK_ALARM_NAME = "klaveo-auto-lock";
+const tabCycleIndex = new Map<number, { url: string; index: number }>();
 
 interface EncryptedExtensionVault {
-  version: 1;
+  version: 1 | 2;
   userId: string;
   email: string;
   name: string;
   kdfParams: KdfParams;
-  authHashCheck: string;
+  /** Verificador local HKDF independiente (v2 nunca almacena el authHash del servidor en disco) */
+  localVerifier?: string;
+  /** Campo heredado v1 mantenido solo para compatibilidad de lectura */
+  authHashCheck?: string;
   protectedUserKey: string;
   publicKey: string;
   protectedPrivateKey: string;
@@ -59,7 +67,7 @@ async function getSettings() {
 async function getEncryptedVault(): Promise<EncryptedExtensionVault | null> {
   const stored = await browser.storage.local.get(LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT);
   const raw = stored[LOCAL_STORAGE_KEYS.ENCRYPTED_VAULT] as EncryptedExtensionVault | undefined;
-  return raw && raw.version === 1 ? raw : null;
+  return raw && (raw.version === 1 || raw.version === 2) ? raw : null;
 }
 
 async function scheduleAutoLock(): Promise<void> {
@@ -134,7 +142,7 @@ async function persistEncryptedVault(
       userId: meta.userId,
       cipherId: item.id,
     });
-    const dataEnc = await encryptJson(
+    const dataEnc = await encryptJsonPadded(
       cipherKey,
       item.data,
       buildCipherAad({ userId: meta.userId, cipherId: item.id, purpose: "cipher-data" }),
@@ -149,7 +157,7 @@ async function persistEncryptedVault(
   }
 
   const record: EncryptedExtensionVault = {
-    version: 1,
+    version: 2,
     ...meta,
     ciphers: encCiphers,
   };
@@ -233,6 +241,7 @@ async function saveUpdatedItemsAndPush(
         email: existingVault.email,
         name: existingVault.name,
         kdfParams: existingVault.kdfParams,
+        localVerifier: existingVault.localVerifier,
         authHashCheck: existingVault.authHashCheck,
         protectedUserKey: existingVault.protectedUserKey,
         publicKey: existingVault.publicKey,
@@ -256,7 +265,7 @@ async function saveUpdatedItemsAndPush(
         userId,
         cipherId: changedEntry.entry.id,
       });
-      const dataEnc = await encryptJson(
+      const dataEnc = await encryptJsonPadded(
         cipherKey,
         changedEntry.entry.data,
         buildCipherAad({ userId, cipherId: changedEntry.entry.id, purpose: "cipher-data" }),
@@ -380,23 +389,62 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(async () => {
     await browser.contextMenus.removeAll();
     browser.contextMenus.create({
+      id: "klaveo-root",
+      title: "Klaveo",
+      contexts: ["editable", "page", "image"],
+    });
+    browser.contextMenus.create({
       id: "klaveo-fill",
-      title: "Rellenar credenciales con Klaveo",
-      contexts: ["editable"],
+      parentId: "klaveo-root",
+      title: "Rellenar credenciales (Ctrl+Shift+L)",
+      contexts: ["editable", "page"],
     });
     browser.contextMenus.create({
       id: "klaveo-fill-2fa",
-      title: "Rellenar código 2FA con Klaveo",
-      contexts: ["editable"],
+      parentId: "klaveo-root",
+      title: "Rellenar código 2FA (Ctrl+Shift+9)",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-sep-1",
+      parentId: "klaveo-root",
+      type: "separator",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-copy-user",
+      parentId: "klaveo-root",
+      title: "Copiar nombre de usuario",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-copy-pass",
+      parentId: "klaveo-root",
+      title: "Copiar contraseña",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-copy-totp",
+      parentId: "klaveo-root",
+      title: "Copiar código de verificación (TOTP)",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-sep-2",
+      parentId: "klaveo-root",
+      type: "separator",
+      contexts: ["editable", "page", "image"],
     });
     browser.contextMenus.create({
       id: "klaveo-generate",
+      parentId: "klaveo-root",
       title: "Generar y copiar contraseña segura",
       contexts: ["editable", "page"],
     });
     browser.contextMenus.create({
       id: "klaveo-capture-qr",
-      title: "Capturar código QR 2FA con Klaveo",
+      parentId: "klaveo-root",
+      title: "Capturar código QR 2FA de la página",
       contexts: ["image", "page"],
     });
   });
@@ -453,10 +501,10 @@ export default defineBackground(() => {
 
     const settings = await getSettings();
     const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
-    const match = items.find((it) =>
+    const matchingLogins = items.filter((it) =>
       it.data.login?.uris.some((u) => matchUri(u.uri, tab.url!, u.match ?? settings.defaultUriMatch)),
     );
-    if (!match?.data.login) {
+    if (matchingLogins.length === 0) {
       await browser.tabs
         .sendMessage(tab.id, {
           type: "SHOW_TOAST",
@@ -465,6 +513,16 @@ export default defineBackground(() => {
         .catch(() => undefined);
       return;
     }
+
+    // Ciclado exacto estilo Bitwarden: cada pulsacion de Ctrl+Shift+L avanza al siguiente acceso coincidente
+    const prevCycle = tabCycleIndex.get(tab.id);
+    const nextIdx =
+      prevCycle && prevCycle.url === tab.url
+        ? (prevCycle.index + 1) % matchingLogins.length
+        : 0;
+    tabCycleIndex.set(tab.id, { url: tab.url, index: nextIdx });
+    const match = matchingLogins[nextIdx]!;
+    if (!match.data.login) return;
 
     if (command === "klaveo-fill-2fa") {
       if (!match.data.login.totpSecret) {
@@ -531,14 +589,23 @@ export default defineBackground(() => {
         digits: true,
         symbols: true,
       });
-      await browser.tabs.sendMessage(tab.id, {
-        type: "SHOW_TOAST",
-        message: `Contraseña generada: ${pw.slice(0, 6)}... (usa el popup para copiar)`,
-      } satisfies ExtensionMessage);
+      await browser.tabs
+        .sendMessage(tab.id, {
+          type: "COPY_TO_CLIPBOARD",
+          text: pw,
+          label: "Contraseña generada",
+        } satisfies ExtensionMessage)
+        .catch(() => undefined);
       return;
     }
 
-    if (info.menuItemId === "klaveo-fill" || info.menuItemId === "klaveo-fill-2fa") {
+    if (
+      info.menuItemId === "klaveo-fill" ||
+      info.menuItemId === "klaveo-fill-2fa" ||
+      info.menuItemId === "klaveo-copy-user" ||
+      info.menuItemId === "klaveo-copy-pass" ||
+      info.menuItemId === "klaveo-copy-totp"
+    ) {
       const sess = await browser.storage.session.get([
         SESSION_STORAGE_KEYS.UNLOCKED,
         SESSION_STORAGE_KEYS.ITEMS,
@@ -546,13 +613,14 @@ export default defineBackground(() => {
       if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
         await browser.tabs.sendMessage(tab.id, {
           type: "SHOW_TOAST",
-          message: "Desbloquea Klaveo desde el icono de la barra para rellenar.",
+          message: "Desbloquea Klaveo desde el icono de la barra para continuar.",
         } satisfies ExtensionMessage);
         return;
       }
+      const settings = await getSettings();
       const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
       const match = items.find((it) =>
-        it.data.login?.uris.some((u) => matchUri(u.uri, tab.url!, u.match)),
+        it.data.login?.uris.some((u) => matchUri(u.uri, tab.url!, u.match ?? settings.defaultUriMatch)),
       );
       if (!match?.data.login) {
         await browser.tabs.sendMessage(tab.id, {
@@ -561,7 +629,23 @@ export default defineBackground(() => {
         } satisfies ExtensionMessage);
         return;
       }
-      if (info.menuItemId === "klaveo-fill-2fa") {
+      if (info.menuItemId === "klaveo-copy-user") {
+        await browser.tabs.sendMessage(tab.id, {
+          type: "COPY_TO_CLIPBOARD",
+          text: match.data.login.username,
+          label: "Usuario",
+        } satisfies ExtensionMessage);
+        return;
+      }
+      if (info.menuItemId === "klaveo-copy-pass") {
+        await browser.tabs.sendMessage(tab.id, {
+          type: "COPY_TO_CLIPBOARD",
+          text: match.data.login.password,
+          label: "Contraseña",
+        } satisfies ExtensionMessage);
+        return;
+      }
+      if (info.menuItemId === "klaveo-copy-totp" || info.menuItemId === "klaveo-fill-2fa") {
         if (!match.data.login.totpSecret) {
           await browser.tabs.sendMessage(tab.id, {
             type: "SHOW_TOAST",
@@ -570,10 +654,18 @@ export default defineBackground(() => {
           return;
         }
         const { code } = await generateTotp({ secret: match.data.login.totpSecret });
-        await browser.tabs.sendMessage(tab.id, {
-          type: "FILL_TOTP_ONLY",
-          code,
-        } satisfies ExtensionMessage);
+        if (info.menuItemId === "klaveo-copy-totp") {
+          await browser.tabs.sendMessage(tab.id, {
+            type: "COPY_TO_CLIPBOARD",
+            text: code,
+            label: "Código 2FA",
+          } satisfies ExtensionMessage);
+        } else {
+          await browser.tabs.sendMessage(tab.id, {
+            type: "FILL_TOTP_ONLY",
+            code,
+          } satisfies ExtensionMessage);
+        }
         return;
       }
       const totp = match.data.login.totpSecret
@@ -623,8 +715,8 @@ export default defineBackground(() => {
             });
           }
 
-          const kdfParams = createKdfParams({ memoryKiB: 32768, iterations: 3, parallelism: 2 });
-          const { authHash, protectionKey } = await deriveMasterKeys(
+          const kdfParams = createKdfParams();
+          const { authHash, localVerifier, protectionKey } = await deriveMasterKeys(
             message.masterPassword,
             base64UrlToBytes(kdfParams.salt),
             kdfParams,
@@ -636,7 +728,7 @@ export default defineBackground(() => {
             protectionKey,
             protectedUserKey,
           );
-          const rsa = await generateUserRsaKeyPair(userKey, undefined, 2048);
+          const rsa = await generateUserRsaKeyPair(userKey, undefined, RSA_DEFAULT_MODULUS_BITS);
 
           let accessToken: string | null = null;
           let refreshToken: string | null = null;
@@ -677,7 +769,7 @@ export default defineBackground(() => {
               email: cleanEmail,
               name: message.name.trim() || cleanEmail.split("@")[0]!,
               kdfParams,
-              authHashCheck: authHash,
+              localVerifier,
               protectedUserKey,
               publicKey: rsa.publicKeySpki,
               protectedPrivateKey: rsa.protectedPrivateKey,
@@ -686,10 +778,12 @@ export default defineBackground(() => {
             [],
           );
 
+          const userKeyB64 = bytesToBase64Url(rawUserKeyBytes);
+          zeroize(rawUserKeyBytes);
           await browser.storage.session.set({
             [SESSION_STORAGE_KEYS.UNLOCKED]: true,
             [SESSION_STORAGE_KEYS.ITEMS]: [],
-            [SESSION_STORAGE_KEYS.USER_KEY_B64]: bytesToBase64Url(rawUserKeyBytes),
+            [SESSION_STORAGE_KEYS.USER_KEY_B64]: userKeyB64,
             [SESSION_STORAGE_KEYS.USER_ID]: userId,
             [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: accessToken,
             [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: refreshToken,
@@ -730,7 +824,7 @@ export default defineBackground(() => {
           try {
             const client = new KlaveoClient({ baseUrl: serverUrl });
             const pre = await client.prelogin(cleanEmail);
-            const { authHash, protectionKey } = await deriveMasterKeys(
+            const { authHash, localVerifier, protectionKey } = await deriveMasterKeys(
               message.masterPassword,
               base64UrlToBytes(pre.kdfParams.salt),
               pre.kdfParams,
@@ -760,7 +854,7 @@ export default defineBackground(() => {
                 email: loginRes.user.email,
                 name: loginRes.user.name ?? loginRes.user.email.split("@")[0]!,
                 kdfParams: loginRes.user.kdfParams,
-                authHashCheck: authHash,
+                localVerifier,
                 protectedUserKey: loginRes.user.protectedUserKey,
                 publicKey: loginRes.user.publicKey,
                 protectedPrivateKey: loginRes.user.protectedPrivateKey,
@@ -769,10 +863,12 @@ export default defineBackground(() => {
               items,
             );
 
+            const userKeyB64 = bytesToBase64Url(rawUserKeyBytes);
+            zeroize(rawUserKeyBytes);
             await browser.storage.session.set({
               [SESSION_STORAGE_KEYS.UNLOCKED]: true,
               [SESSION_STORAGE_KEYS.ITEMS]: items,
-              [SESSION_STORAGE_KEYS.USER_KEY_B64]: bytesToBase64Url(rawUserKeyBytes),
+              [SESSION_STORAGE_KEYS.USER_KEY_B64]: userKeyB64,
               [SESSION_STORAGE_KEYS.USER_ID]: loginRes.user.id,
               [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: loginRes.accessToken,
               [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: loginRes.refreshToken ?? null,
@@ -819,12 +915,18 @@ export default defineBackground(() => {
             return;
           }
 
-          const { authHash, protectionKey } = await deriveMasterKeys(
+          const { authHash, localVerifier, protectionKey } = await deriveMasterKeys(
             message.masterPassword,
             base64UrlToBytes(cachedVault.kdfParams.salt),
             cachedVault.kdfParams,
           );
-          if (authHash !== cachedVault.authHashCheck) {
+          const expectedVerifier = cachedVault.localVerifier ?? cachedVault.authHashCheck ?? "";
+          const candidateVerifier = cachedVault.localVerifier ? localVerifier : authHash;
+          const expBytes = utf8ToBytes(expectedVerifier);
+          const candBytes = utf8ToBytes(candidateVerifier);
+          const matchOk = constantTimeEqual(expBytes, candBytes);
+          zeroize(expBytes, candBytes);
+          if (!matchOk) {
             sendResponse({
               ok: false,
               error: "La contraseña maestra no es correcta.",
@@ -840,11 +942,13 @@ export default defineBackground(() => {
           const userKey = await importSymmetricKey(rawUserKeyBytes, false);
 
           const items = await decryptCipherList(cachedVault.userId, userKey, cachedVault.ciphers);
+          const userKeyB64 = bytesToBase64Url(rawUserKeyBytes);
+          zeroize(rawUserKeyBytes);
 
           await browser.storage.session.set({
             [SESSION_STORAGE_KEYS.UNLOCKED]: true,
             [SESSION_STORAGE_KEYS.ITEMS]: items,
-            [SESSION_STORAGE_KEYS.USER_KEY_B64]: bytesToBase64Url(rawUserKeyBytes),
+            [SESSION_STORAGE_KEYS.USER_KEY_B64]: userKeyB64,
             [SESSION_STORAGE_KEYS.USER_ID]: cachedVault.userId,
             [SESSION_STORAGE_KEYS.ACCESS_TOKEN]: null,
             [SESSION_STORAGE_KEYS.REFRESH_TOKEN]: null,
@@ -925,6 +1029,7 @@ export default defineBackground(() => {
           return;
         }
         const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        const entryType = message.entryType ?? "login";
         let cleanTotp: string | undefined;
         if (message.totpSecret?.trim()) {
           try {
@@ -937,24 +1042,124 @@ export default defineBackground(() => {
         const cleanUrl = message.url?.trim();
         const entry: ExtensionCipherEntry = {
           id: crypto.randomUUID(),
-          type: "login",
+          type: entryType,
           favorite: false,
           data: {
             name: message.name.trim(),
-            notes: "",
+            notes: message.notes?.trim() ?? "",
             customFields: [],
-            login: {
-              username: message.username.trim(),
-              password: message.password,
-              totpSecret: cleanTotp,
-              uris: cleanUrl ? [{ uri: cleanUrl, match: "domain" }] : [],
-            },
+            ...(entryType === "login"
+              ? {
+                  login: {
+                    username: (message.username ?? "").trim(),
+                    password: message.password ?? "",
+                    totpSecret: cleanTotp,
+                    uris: cleanUrl ? [{ uri: cleanUrl, match: "domain" }] : [],
+                  },
+                }
+              : {}),
+            ...(entryType === "card" && message.card
+              ? {
+                  card: {
+                    cardholderName: message.card.cardholderName,
+                    number: message.card.number,
+                    brand: message.card.brand ?? "Visa",
+                    expMonth: message.card.expMonth,
+                    expYear: message.card.expYear,
+                    code: message.card.code,
+                  },
+                }
+              : {}),
           },
         };
         const updated = [entry, ...items];
         await saveUpdatedItemsAndPush(updated, { entry, isNew: true });
         await refreshActiveTabBadge();
         sendResponse({ ok: true, id: entry.id });
+        return;
+      }
+
+      if (message.type === "UPDATE_ENTRY") {
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        const idx = items.findIndex((i) => i.id === message.entryId);
+        if (idx === -1) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const target = items[idx]!;
+        let cleanTotp: string | undefined;
+        if (message.totpSecret?.trim()) {
+          try {
+            const parsed = parseAnyOtpAuthInput(message.totpSecret.trim());
+            cleanTotp = parsed[0]?.secret || message.totpSecret.replace(/\s+/g, "").toUpperCase();
+          } catch {
+            cleanTotp = message.totpSecret.replace(/\s+/g, "").toUpperCase();
+          }
+        }
+        const cleanUrl = message.url?.trim();
+        const updatedEntry: ExtensionCipherEntry = {
+          ...target,
+          favorite: message.favorite ?? target.favorite,
+          data: {
+            ...target.data,
+            name: message.name.trim() || target.data.name,
+            notes: message.notes ?? target.data.notes,
+            ...(target.type === "login"
+              ? {
+                  login: {
+                    username: message.username ?? target.data.login?.username ?? "",
+                    password: message.password ?? target.data.login?.password ?? "",
+                    totpSecret: message.totpSecret !== undefined ? cleanTotp : target.data.login?.totpSecret,
+                    uris:
+                      message.url !== undefined
+                        ? cleanUrl
+                          ? [{ uri: cleanUrl, match: "domain" }]
+                          : []
+                        : target.data.login?.uris ?? [],
+                  },
+                }
+              : {}),
+          },
+        };
+        const updated = [...items];
+        updated[idx] = updatedEntry;
+        await saveUpdatedItemsAndPush(updated, { entry: updatedEntry, isNew: false });
+        await refreshActiveTabBadge();
+        sendResponse({ ok: true, entry: updatedEntry });
+        return;
+      }
+
+      if (message.type === "TOGGLE_FAVORITE") {
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        const idx = items.findIndex((i) => i.id === message.entryId);
+        if (idx === -1) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const updatedEntry: ExtensionCipherEntry = {
+          ...items[idx]!,
+          favorite: !items[idx]!.favorite,
+        };
+        const updated = [...items];
+        updated[idx] = updatedEntry;
+        await saveUpdatedItemsAndPush(updated, { entry: updatedEntry, isNew: false });
+        sendResponse({ ok: true, favorite: updatedEntry.favorite });
         return;
       }
 
@@ -1063,6 +1268,19 @@ export default defineBackground(() => {
           sendResponse({ ok: true, totpCopied: Boolean(totp) });
           return;
         }
+        if (tab?.id && entry?.data.card) {
+          await browser.tabs.sendMessage(tab.id, {
+            type: "FILL_CARD",
+            cardholderName: entry.data.card.cardholderName,
+            number: entry.data.card.number,
+            expMonth: entry.data.card.expMonth,
+            expYear: entry.data.card.expYear,
+            code: entry.data.card.code,
+          } satisfies ExtensionMessage);
+          await scheduleAutoLock();
+          sendResponse({ ok: true, totpCopied: false });
+          return;
+        }
         sendResponse({ ok: false });
         return;
       }
@@ -1103,6 +1321,43 @@ export default defineBackground(() => {
         return;
       }
 
+      if (message.type === "CHECK_LOGIN_SAVE_STATUS") {
+        const settings = await getSettings();
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ action: "ignore" });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        const siteMatches = items.filter((it) =>
+          it.data.login?.uris.some((u) =>
+            matchUri(u.uri, message.url, u.match ?? settings.defaultUriMatch),
+          ),
+        );
+        const sameUser = siteMatches.find(
+          (it) =>
+            (it.data.login?.username ?? "").trim().toLowerCase() ===
+            message.username.trim().toLowerCase(),
+        );
+        if (sameUser?.data.login) {
+          if (sameUser.data.login.password === message.password) {
+            sendResponse({ action: "unchanged" });
+          } else {
+            sendResponse({
+              action: "update",
+              entryId: sameUser.id,
+              name: sameUser.data.name,
+            });
+          }
+          return;
+        }
+        sendResponse({ action: "new" });
+        return;
+      }
+
       if (message.type === "SAVE_DETECTED_LOGIN") {
         const sess = await browser.storage.session.get([
           SESSION_STORAGE_KEYS.UNLOCKED,
@@ -1113,14 +1368,37 @@ export default defineBackground(() => {
           return;
         }
         const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
-        const host = new URL(message.url).hostname;
+        if (message.updateEntryId) {
+          const idx = items.findIndex((i) => i.id === message.updateEntryId);
+          if (idx >= 0 && items[idx]?.data.login) {
+            const target = items[idx]!;
+            const updatedEntry: ExtensionCipherEntry = {
+              ...target,
+              data: {
+                ...target.data,
+                login: {
+                  ...target.data.login!,
+                  username: message.username,
+                  password: message.password,
+                },
+              },
+            };
+            const updated = [...items];
+            updated[idx] = updatedEntry;
+            await saveUpdatedItemsAndPush(updated, { entry: updatedEntry, isNew: false });
+            await refreshActiveTabBadge();
+            sendResponse({ saved: true, id: updatedEntry.id, updated: true });
+            return;
+          }
+        }
+        const host = new URL(message.url).hostname.replace(/^www\./, "");
         const next: ExtensionCipherEntry = {
           id: crypto.randomUUID(),
           type: "login",
           favorite: false,
           data: {
             name: host,
-            notes: "Guardado desde la extension Klaveo",
+            notes: "Guardado desde la extensión Klaveo",
             customFields: [],
             login: {
               username: message.username,
@@ -1131,7 +1409,8 @@ export default defineBackground(() => {
         };
         const updated = [next, ...items];
         await saveUpdatedItemsAndPush(updated, { entry: next, isNew: true });
-        sendResponse({ saved: true, id: next.id });
+        await refreshActiveTabBadge();
+        sendResponse({ saved: true, id: next.id, updated: false });
         return;
       }
 

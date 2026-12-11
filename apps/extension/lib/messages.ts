@@ -36,12 +36,34 @@ export type ExtensionMessage =
   | { type: "SYNC_VAULT" }
   | {
       type: "CREATE_ENTRY";
+      entryType?: ExtensionCipherEntry["type"];
       name: string;
-      username: string;
-      password: string;
+      username?: string;
+      password?: string;
       url?: string;
       totpSecret?: string;
+      notes?: string;
+      card?: {
+        cardholderName: string;
+        number: string;
+        brand?: string;
+        expMonth: string;
+        expYear: string;
+        code: string;
+      };
     }
+  | {
+      type: "UPDATE_ENTRY";
+      entryId: string;
+      name: string;
+      username?: string;
+      password?: string;
+      url?: string;
+      totpSecret?: string;
+      notes?: string;
+      favorite?: boolean;
+    }
+  | { type: "TOGGLE_FAVORITE"; entryId: string }
   | { type: "DELETE_ENTRY"; entryId: string }
   | { type: "GET_MATCHES_FOR_URL"; url: string }
   | { type: "GET_INLINE_MATCHES"; url: string }
@@ -49,10 +71,26 @@ export type ExtensionMessage =
   | { type: "FILL_ACTIVE_TAB"; entryId: string }
   | { type: "FILL_ACTIVE_TAB_TOTP"; entryId: string }
   | { type: "FILL_CREDENTIALS"; username: string; password: string; totp?: string }
+  | {
+      type: "FILL_CARD";
+      cardholderName: string;
+      number: string;
+      expMonth: string;
+      expYear: string;
+      code: string;
+    }
   | { type: "FILL_TOTP_ONLY"; code: string }
+  | { type: "COPY_TO_CLIPBOARD"; text: string; label?: string }
   | { type: "CAPTURE_PAGE_QR" }
   | { type: "SCAN_PAGE_QR" }
-  | { type: "SAVE_DETECTED_LOGIN"; url: string; username: string; password: string }
+  | { type: "CHECK_LOGIN_SAVE_STATUS"; url: string; username: string; password: string }
+  | {
+      type: "SAVE_DETECTED_LOGIN";
+      url: string;
+      username: string;
+      password: string;
+      updateEntryId?: string;
+    }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; settings: ExtensionSettings }
   | { type: "SHOW_TOAST"; message: string };
@@ -95,4 +133,5 @@ export const LOCAL_STORAGE_KEYS = {
   SETTINGS: "klaveo_ext_settings",
   ENCRYPTED_VAULT: "klaveo_ext_encrypted_vault_v1",
   USER_EMAIL: "klaveo_ext_user_email",
+  GENERATOR_HISTORY: "klaveo_ext_generator_history",
 } as const;
