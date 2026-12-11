@@ -1,0 +1,17 @@
+{
+  "name": "Klaveo — Bóveda zero-knowledge",
+  "short_name": "Klaveo",
+  "description": "Gestor de contraseñas zero-knowledge y autenticador 2FA auto-alojable",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D1914",
+  "theme_color": "#2E8B62",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
