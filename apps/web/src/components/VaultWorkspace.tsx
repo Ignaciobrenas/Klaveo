@@ -40,6 +40,7 @@ import {
   PasswordField,
   SecretText,
   Select,
+  SpotlightCard,
   Textarea,
   TotpRing,
 } from "@klaveo/ui";
@@ -51,6 +52,7 @@ export interface VaultWorkspaceProps {
   ciphers: VaultCipher[];
   selectedId: string | null;
   privacyMode?: boolean;
+  compactDensity?: boolean;
   onSelectId: (id: string | null) => void;
   onSaveCipher: (cipher: VaultCipher) => void;
   onTrashCipher: (id: string) => void;
@@ -78,6 +80,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   ciphers,
   selectedId,
   privacyMode = false,
+  compactDensity = false,
   onSelectId,
   onSaveCipher,
   onTrashCipher,
@@ -369,7 +372,9 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onSelectId(item.id);
                     }
                   }}
-                  className={`group flex w-full items-center gap-3 rounded-card border px-3 py-2.5 text-left transition-all duration-150 cursor-pointer ${
+                  className={`group flex w-full items-center gap-3 rounded-card border px-3 ${
+                    compactDensity ? "py-1.5" : "py-2.5"
+                  } text-left transition-all duration-150 cursor-pointer ${
                     selected
                       ? "bg-raised border-accent/45 shadow-sm"
                       : "border-transparent hover:bg-surface hover:border-border"
@@ -483,8 +488,9 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         ) : (
           <AnimatedPage
             pageKey={activeCipher.id}
-            className="mx-auto flex w-full max-w-2xl flex-col gap-5 rounded-panel border border-border bg-surface p-6 shadow-panel"
+            className="mx-auto w-full max-w-2xl"
           >
+            <SpotlightCard className="flex flex-col gap-5 p-6">
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
               <div className="flex items-center gap-3">
                 <div className="flex h-11 w-11 items-center justify-center rounded-card border border-border bg-raised">
@@ -758,6 +764,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                 rev: activeCipher.revision,
               })}
             </footer>
+            </SpotlightCard>
           </AnimatedPage>
         )}
       </section>

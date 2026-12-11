@@ -100,6 +100,10 @@ export async function registerVaultRoutes(app: FastifyInstance, ctx: AppContext)
       ...ciphers.map((c) => c.revision),
     );
 
+    const twoFactorEnabled = (ctx.store.twoFactor.get(auth.sub) ?? []).some(
+      (f) => f.type !== "recovery" && Boolean(f.enabledAt),
+    );
+
     return reply.send({
       revision: latestRevision,
       profile: {
@@ -110,6 +114,7 @@ export async function registerVaultRoutes(app: FastifyInstance, ctx: AppContext)
         publicKey: user.publicKey,
         protectedPrivateKey: user.protectedPrivateKey,
         kdfParams: user.kdfParams,
+        twoFactorEnabled,
       },
       policies: ctx.store.getEffectiveUserPolicies(auth.sub),
       folders,

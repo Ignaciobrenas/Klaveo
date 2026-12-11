@@ -43,6 +43,7 @@ export interface SyncPayload {
     protectedUserKey: string;
     publicKey: string;
     protectedPrivateKey: string;
+    twoFactorEnabled?: boolean;
     kdfParams: {
       algorithm: "argon2id";
       memoryKiB: number;

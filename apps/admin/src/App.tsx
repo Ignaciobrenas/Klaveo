@@ -85,7 +85,24 @@ function AdminConsoleInner() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
   const [adminSession, setAdminSession] = useState<AdminSessionInfo | null>(null);
-  const [tab, setTab] = useState<AdminTab>("overview");
+  const [tab, setTab] = useState<AdminTab>(() => {
+    try {
+      const saved = localStorage.getItem("klaveo-admin-tab-v1") as AdminTab | null;
+      return saved && ["overview", "members", "collections", "policies", "events", "reports", "sso"].includes(saved)
+        ? saved
+        : "overview";
+    } catch {
+      return "overview";
+    }
+  });
+  const handleSelectTab = (next: AdminTab) => {
+    setTab(next);
+    try {
+      localStorage.setItem("klaveo-admin-tab-v1", next);
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+  };
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
 
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
@@ -370,7 +387,7 @@ function AdminConsoleInner() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
+                onClick={() => handleSelectTab(item.id)}
                 onMouseEnter={() => setHoveredNav(item.id)}
                 onMouseLeave={() => setHoveredNav(null)}
                 className={`relative flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
@@ -430,7 +447,7 @@ function AdminConsoleInner() {
                   variant="warning"
                   title={t("admin.missing2faAlert", { count: missing2faCount })}
                   action={
-                    <Button size="compact" variant="secondary" onClick={() => setTab("members")}>
+                    <Button size="compact" variant="secondary" onClick={() => handleSelectTab("members")}>
                       {t("admin.reviewMembers")}
                     </Button>
                   }
