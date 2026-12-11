@@ -168,15 +168,19 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   }
   if (net.isIPv6(ip)) {
     const lower = ip.toLowerCase();
+    if (lower.startsWith("::ffff:")) {
+      const mapped = lower.slice(7);
+      if (net.isIPv4(mapped)) {
+        return isPrivateOrReservedIp(mapped);
+      }
+      return true;
+    }
     return (
       lower === "::1" ||
       lower === "::" ||
       lower.startsWith("fc") ||
       lower.startsWith("fd") ||
-      lower.startsWith("fe80") ||
-      lower.startsWith("::ffff:127.") ||
-      lower.startsWith("::ffff:10.") ||
-      lower.startsWith("::ffff:192.168.")
+      lower.startsWith("fe80")
     );
   }
   return true;

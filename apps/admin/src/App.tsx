@@ -1,5 +1,5 @@
-// Consola de administracion empresarial de Klaveo con modo oscuro/claro, bordes redondeados e i18n completo (es/en)
-import React, { useMemo, useState } from "react";
+// Consola de administracion empresarial de Klaveo con modo oscuro/claro, bordes redondeados e i18n completo (es/ca/en)
+import React, { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
@@ -42,6 +42,7 @@ import {
   MotionCard,
   ScoreGauge,
   Select,
+  SpotlightCard,
   Switch,
   type TableColumn,
   ThemeToggle,
@@ -49,6 +50,7 @@ import {
   useLocale,
   useTheme,
   useToast,
+  VaultSecurityBento,
 } from "@klaveo/ui";
 
 type AdminTab = "overview" | "members" | "collections" | "policies" | "events" | "reports" | "sso";
@@ -116,6 +118,63 @@ function AdminConsoleInner() {
   const [verifiedDomains, setVerifiedDomains] = useState("");
   const [scimTokenPreview, setScimTokenPreview] = useState<string | null>(null);
   const [newCollectionName, setNewCollectionName] = useState("");
+
+  useEffect(() => {
+    if (!adminSession?.connected || !adminSession.client || !adminSession.orgId) return;
+    const client = adminSession.client;
+    const orgId = adminSession.orgId;
+    void (async () => {
+      try {
+        const [orgRes, evtRes, ssoRes] = await Promise.all([
+          client.getOrganization(orgId),
+          client.getOrgEvents(orgId, "json").catch(() => ({ events: [] })),
+          client.getSso(orgId).catch(() => ({ sso: null })),
+        ]);
+        setPolicies(orgPoliciesSchema.parse(orgRes.organization.policies ?? {}));
+        setMembers(
+          orgRes.members.map((m) => ({
+            id: m.id,
+            name: m.name || m.email.split("@")[0] || m.email,
+            email: m.email,
+            role: m.role,
+            twoFactor: m.twoFactorEnabled,
+            status: m.status === "confirmed" ? "active" : m.status === "revoked" ? "revoked" : "invited",
+            recoveryEnrolled: m.recoveryEnrolled,
+            lastAccessEs: m.createdAt.slice(0, 10),
+            lastAccessEn: m.createdAt.slice(0, 10),
+          })),
+        );
+        setCollections(
+          orgRes.collections.map((c) => ({
+            id: c.id,
+            name: c.nameEnc,
+            items: 0,
+            groups: `${Object.keys(c.memberPermissions).length}`,
+            permEs: "Gestionar",
+            permEn: "Manage",
+          })),
+        );
+        setEvents(
+          evtRes.events.map((ev) => ({
+            id: ev.id,
+            createdAt: ev.createdAt.slice(0, 16).replace("T", " "),
+            actor: ev.actorEmail ?? adminSession.email,
+            type: ev.type,
+            target: ev.targetId ?? "-",
+            ip: ev.ip,
+          })),
+        );
+        if (ssoRes.sso) {
+          setSsoEnabled(ssoRes.sso.enabled);
+          setSsoProtocol(ssoRes.sso.protocol);
+          setSsoIssuer(ssoRes.sso.oidcIssuerUrl ?? ssoRes.sso.samlEntryPoint ?? "");
+          setVerifiedDomains(ssoRes.sso.verifiedDomains.join(", "));
+        }
+      } catch {
+        // Mantener estado actual si falla la carga inicial
+      }
+    })();
+  }, [adminSession]);
 
   const roleLabel = (role: OrgRole) => {
     const map: Record<OrgRole, string> = {
@@ -201,7 +260,13 @@ function AdminConsoleInner() {
     },
   ];
 
-  const handleBulkRevoke = () => {
+  const handleBulkRevoke = async () => {
+    const ids = Array.from(selectedMembers);
+    if (adminSession?.connected && adminSession.client && adminSession.orgId) {
+      await Promise.allSettled(
+        ids.map((id) => adminSession.client!.revokeMember(adminSession.orgId!, id)),
+      );
+    }
     setMembers((prev) =>
       prev.map((m) => (selectedMembers.has(m.id) ? { ...m, status: "revoked" } : m)),
     );
@@ -209,7 +274,7 @@ function AdminConsoleInner() {
       {
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString().slice(0, 16).replace("T", " "),
-        actor: "admin@empresa.es",
+        actor: adminSession?.email ?? "admin@klaveo.local",
         type: "org.members_bulk_revoked",
         target: `${selectedMembers.size} members`,
         ip: "127.0.0.1",
@@ -374,6 +439,12 @@ function AdminConsoleInner() {
                 </Banner>
               )}
 
+              <VaultSecurityBento
+                title={t("admin.overviewTitle")}
+                subtitle={t("admin.zeroKnowledgeFooter")}
+                statusLabel={adminSession.connected ? "API" : "Local"}
+              />
+
               <div className="grid grid-cols-1 lg:grid-cols-[220px_1fr] gap-4 items-stretch">
                 <MotionCard
                   index={0}
@@ -388,14 +459,10 @@ function AdminConsoleInner() {
                     { label: t("admin.kpi2faAdoption"), value: `${twoFaAdoptionPct} %`, icon: Shield },
                     { label: t("admin.kpiCollections"), value: collections.length, icon: FolderLock },
                     { label: t("admin.kpiEvents24h"), value: events.length, icon: Activity },
-                  ].map((kpi, idx) => {
+                  ].map((kpi) => {
                     const Icon = kpi.icon;
                     return (
-                      <MotionCard
-                        key={kpi.label}
-                        index={idx + 1}
-                        className="rounded-panel border border-border bg-surface p-4 shadow-panel"
-                      >
+                      <SpotlightCard key={kpi.label} className="p-4">
                         <div className="flex items-center justify-between text-muted text-[12px]">
                           <span>{kpi.label}</span>
                           <Icon className="h-4 w-4 text-accent" strokeWidth={1.5} />
@@ -403,7 +470,7 @@ function AdminConsoleInner() {
                         <div className="mt-2 text-[24px] font-semibold text-text text-secret">
                           {kpi.value}
                         </div>
-                      </MotionCard>
+                      </SpotlightCard>
                     );
                   })}
                 </div>
@@ -501,20 +568,28 @@ function AdminConsoleInner() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!newCollectionName.trim()) return;
-                    setCollections((prev) => [
-                      ...prev,
-                      {
-                        id: crypto.randomUUID(),
-                        name: newCollectionName.trim(),
-                        items: 0,
-                        groups: "-",
-                        permEs: "Editar",
-                        permEn: "Edit",
-                      },
-                    ]);
-                    setNewCollectionName("");
-                    pushToast({ message: t("admin.collectionCreatedToast") });
+                    const name = newCollectionName.trim();
+                    if (!name) return;
+                    void (async () => {
+                      let id: string = crypto.randomUUID();
+                      if (adminSession?.connected && adminSession.client && adminSession.orgId) {
+                        const res = await adminSession.client.createCollection(adminSession.orgId, name);
+                        id = res.id;
+                      }
+                      setCollections((prev) => [
+                        ...prev,
+                        {
+                          id,
+                          name,
+                          items: 0,
+                          groups: "-",
+                          permEs: "Editar",
+                          permEn: "Edit",
+                        },
+                      ]);
+                      setNewCollectionName("");
+                      pushToast({ message: t("admin.collectionCreatedToast") });
+                    })();
                   }}
                   className="flex items-center gap-2"
                 >
@@ -553,7 +628,16 @@ function AdminConsoleInner() {
                   <h1 className="text-title text-text">{t("admin.policiesTitle")}</h1>
                   <p className="mt-1 text-caption">{t("admin.policiesSubtitle")}</p>
                 </div>
-                <Button onClick={() => pushToast({ message: t("admin.policiesSavedToast") })}>
+                <Button
+                  onClick={() => {
+                    void (async () => {
+                      if (adminSession?.connected && adminSession.client && adminSession.orgId) {
+                        await adminSession.client.updatePolicies(adminSession.orgId, policies);
+                      }
+                      pushToast({ message: t("admin.policiesSavedToast") });
+                    })();
+                  }}
+                >
                   {t("common.save")}
                 </Button>
               </header>
@@ -734,7 +818,26 @@ function AdminConsoleInner() {
                   onChange={(e) => setSsoIssuer(e.target.value)}
                 />
                 <div>
-                  <Button onClick={() => pushToast({ message: t("admin.ssoSavedToast") })}>
+                  <Button
+                    onClick={() => {
+                      void (async () => {
+                        if (adminSession?.connected && adminSession.client && adminSession.orgId) {
+                          const domains = verifiedDomains
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          await adminSession.client.updateSso(adminSession.orgId, {
+                            protocol: ssoProtocol,
+                            enabled: ssoEnabled,
+                            oidcIssuerUrl: ssoProtocol === "oidc" ? ssoIssuer || undefined : undefined,
+                            samlEntryPoint: ssoProtocol === "saml" ? ssoIssuer || undefined : undefined,
+                            verifiedDomains: domains,
+                          });
+                        }
+                        pushToast({ message: t("admin.ssoSavedToast") });
+                      })();
+                    }}
+                  >
                     {t("admin.ssoSave")}
                   </Button>
                 </div>
@@ -751,9 +854,15 @@ function AdminConsoleInner() {
                   <Button
                     variant="secondary"
                     onClick={() => {
-                      const tok = `scim_${crypto.randomUUID().replace(/-/g, "")}`;
-                      setScimTokenPreview(tok);
-                      pushToast({ message: t("admin.scimToast") });
+                      void (async () => {
+                        if (adminSession?.connected && adminSession.client && adminSession.orgId) {
+                          const res = await adminSession.client.createScimToken(adminSession.orgId);
+                          setScimTokenPreview(res.token);
+                        } else {
+                          setScimTokenPreview(`scim_${crypto.randomUUID().replace(/-/g, "")}`);
+                        }
+                        pushToast({ message: t("admin.scimToast") });
+                      })();
                     }}
                   >
                     {t("admin.scimGenerate")}
@@ -780,24 +889,30 @@ function AdminConsoleInner() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!inviteEmail.trim()) return;
-            setMembers((prev) => [
-              {
-                id: crypto.randomUUID(),
-                name: inviteEmail.split("@")[0]!,
-                email: inviteEmail.trim().toLowerCase(),
-                role: inviteRole,
-                twoFactor: false,
-                status: "invited",
-                recoveryEnrolled: false,
-                lastAccessEs: "nunca",
-                lastAccessEn: "never",
-              },
-              ...prev,
-            ]);
-            setInviteEmail("");
-            setInviteOpen(false);
-            pushToast({ message: t("admin.inviteSentToast") });
+            const email = inviteEmail.trim().toLowerCase();
+            if (!email) return;
+            void (async () => {
+              if (adminSession?.connected && adminSession.client && adminSession.orgId) {
+                await adminSession.client.inviteMember(adminSession.orgId, email, inviteRole);
+              }
+              setMembers((prev) => [
+                {
+                  id: crypto.randomUUID(),
+                  name: email.split("@")[0]!,
+                  email,
+                  role: inviteRole,
+                  twoFactor: false,
+                  status: "invited",
+                  recoveryEnrolled: false,
+                  lastAccessEs: "nunca",
+                  lastAccessEn: "never",
+                },
+                ...prev,
+              ]);
+              setInviteEmail("");
+              setInviteOpen(false);
+              pushToast({ message: t("admin.inviteSentToast") });
+            })();
           }}
           className="flex flex-col gap-4"
         >

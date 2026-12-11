@@ -1021,16 +1021,20 @@ const CipherEditorDialog: React.FC<{
               label={t("vault.website")}
               value={draft.data.login?.uris[0]?.uri ?? ""}
               placeholder="https://github.com"
-              onChange={(e) =>
+              onChange={(e) => {
+                const restUris = (draft.data.login?.uris ?? []).slice(1);
+                const nextUris = e.target.value
+                  ? [{ uri: e.target.value, match: draft.data.login?.uris[0]?.match ?? ("domain" as const) }, ...restUris]
+                  : restUris;
                 updateData({
                   login: {
                     username: draft.data.login?.username ?? "",
                     password: draft.data.login?.password ?? "",
                     totpSecret: draft.data.login?.totpSecret,
-                    uris: e.target.value ? [{ uri: e.target.value, match: "domain" }] : [],
+                    uris: nextUris,
                   },
-                })
-              }
+                });
+              }}
             />
             <Input
               label={t("vault.totpSecret")}

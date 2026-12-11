@@ -7,7 +7,7 @@ import {
   parseHibpRangeResponse,
 } from "@klaveo/crypto";
 import { isInsecureUrl, type Locale, translate } from "@klaveo/shared";
-import { Badge, Banner, Button, MotionCard, ScoreGauge } from "@klaveo/ui";
+import { Badge, Banner, Button, MotionCard, ScoreGauge, SpotlightCard, VaultSecurityBento } from "@klaveo/ui";
 import type { VaultCipher } from "../state/vaultStore.js";
 import { IndeterminateBar, SkeletonLines, Spinner } from "./ui/xevrion-loader-set.js";
 
@@ -149,6 +149,18 @@ export const HealthReportView: React.FC<{
 
       {hibpStatus && <Banner variant="info">{hibpStatus}</Banner>}
 
+      <VaultSecurityBento
+        title={t("auth.zeroKnowledgeTitle")}
+        subtitle={
+          locale === "en"
+            ? "Every item is encrypted client-side before leaving your browser."
+            : locale === "ca"
+              ? "Cada element es xifra al navegador abans de sortir del dispositiu."
+              : "Cada elemento se cifra en tu navegador antes de salir del dispositivo."
+        }
+        statusLabel={t("common.enabled")}
+      />
+
       <MotionCard className="p-6 flex flex-wrap items-center justify-between gap-6" interactive={false}>
         <div className="flex items-center gap-6">
           <ScoreGauge score={securityScore} label={t("auth2fa.scoreTitle")} size={116} />
@@ -173,21 +185,21 @@ export const HealthReportView: React.FC<{
           { label: t("health.reused"), count: analysis.reused.length, icon: KeyRound, danger: analysis.reused.length > 0 },
           { label: t("health.exposed"), count: exposedItems.length, icon: ShieldAlert, danger: exposedItems.length > 0 },
           { label: t("health.insecureUrls"), count: analysis.insecureUrls.length, icon: Globe, danger: analysis.insecureUrls.length > 0 },
-        ].map((card, idx) => {
+        ].map((card) => {
           const Icon = card.icon;
           return (
-            <MotionCard key={card.label} index={idx} className="p-4 flex flex-col gap-2">
+            <SpotlightCard key={card.label} className="p-4 flex flex-col gap-2">
               <div className="flex items-center justify-between text-muted">
                 <span className="text-[12px]">{card.label}</span>
-                <Icon className="h-4 w-4" strokeWidth={1.5} />
+                <Icon className="h-4 w-4 text-accent" strokeWidth={1.5} />
               </div>
-              <div className="flex items-baseline justify-between">
+              <div className="mt-2 flex items-baseline justify-between">
                 <span className="text-[24px] font-semibold text-text text-secret">{card.count}</span>
                 <Badge variant={card.danger ? "danger" : "primary"}>
                   {card.danger ? t("health.review") : t("health.ok")}
                 </Badge>
               </div>
-            </MotionCard>
+            </SpotlightCard>
           );
         })}
       </div>
