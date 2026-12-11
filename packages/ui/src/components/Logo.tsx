@@ -6,12 +6,14 @@ export interface KlaveoLogoProps {
   size?: number;
   className?: string;
   showWordmark?: boolean;
+  wordmarkClassName?: string;
 }
 
 export const KlaveoLogo: React.FC<KlaveoLogoProps> = ({
   size = 28,
   className,
   showWordmark = false,
+  wordmarkClassName,
 }) => {
   const uid = React.useId().replace(/:/g, "");
   return (
@@ -56,7 +58,14 @@ export const KlaveoLogo: React.FC<KlaveoLogoProps> = ({
         <polygon points="170,204 212,250 154,250" fill={`url(#${uid}-shade)`} />
       </svg>
       {showWordmark && (
-        <span className="text-[18px] font-semibold tracking-tight text-text">Klaveo</span>
+        <span
+          className={cn(
+            "text-[18px] font-semibold tracking-tight text-text",
+            wordmarkClassName,
+          )}
+        >
+          Klaveo
+        </span>
       )}
     </span>
   );

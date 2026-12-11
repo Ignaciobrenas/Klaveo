@@ -508,7 +508,11 @@ function PopupApp() {
     return (
       <div className="flex h-full flex-col bg-bg text-text overflow-y-auto">
         <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#264236] bg-[#15271F] px-3 text-[#E4EEE8]">
-          <KlaveoLogo size={20} showWordmark />
+          <KlaveoLogo
+            size={20}
+            showWordmark
+            wordmarkClassName="text-[#FFFFFF] font-semibold tracking-tight text-[15px]"
+          />
           <div className="flex items-center gap-1">
             <LocaleToggle locale={locale} onChange={setLocale} />
             <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />

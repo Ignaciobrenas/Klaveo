@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
+  ChevronDown,
   ClipboardCheck,
   Eye,
   EyeOff,
@@ -12,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Search,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -114,6 +116,7 @@ function KlaveoWebAppInner() {
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sendRoute, setSendRoute] = useState<{ id: string; key: string } | null>(() => {
     if (typeof window === "undefined") return null;
     const match = /^\/send\/([^/]+)$/.exec(window.location.pathname);
@@ -435,22 +438,63 @@ function KlaveoWebAppInner() {
     );
   }
 
-  const navItems: Array<{
-    id: NavSection;
-    label: string;
-    icon: React.ComponentType<AnimatedIconProps>;
+  const activeCipherCount = useMemo(
+    () => ciphers.filter((c) => !c.deletedAt).length,
+    [ciphers],
+  );
+  const totpAccountCount = useMemo(
+    () =>
+      authAccounts.length +
+      ciphers.filter((c) => !c.deletedAt && Boolean(c.data.login?.totpSecret)).length,
+    [authAccounts, ciphers],
+  );
+
+  const navGroups: Array<{
+    title: string;
+    items: Array<{
+      id: NavSection;
+      label: string;
+      icon: React.ComponentType<AnimatedIconProps>;
+      badge?: number;
+    }>;
   }> = [
-    { id: "vault", label: t("nav.vault"), icon: AnimatedShieldIcon },
-    { id: "authenticator", label: t("nav.authenticator"), icon: AnimatedShieldCheckIcon },
-    { id: "generator", label: t("nav.generator"), icon: AnimatedRefreshIcon },
-    { id: "health", label: t("nav.health"), icon: AnimatedActivityIcon },
-    { id: "sends", label: t("nav.sends"), icon: AnimatedLinkIcon },
-    { id: "import_export", label: t("nav.importExport"), icon: AnimatedTransferIcon },
-    { id: "organizations", label: t("nav.organizations"), icon: AnimatedBuildingIcon },
-    { id: "settings", label: t("nav.settings"), icon: AnimatedSettingsIcon },
+    {
+      title: locale === "en" ? "Vault" : "Bóveda",
+      items: [
+        {
+          id: "vault",
+          label: t("nav.vault"),
+          icon: AnimatedShieldIcon,
+          badge: activeCipherCount > 0 ? activeCipherCount : undefined,
+        },
+        {
+          id: "authenticator",
+          label: t("nav.authenticator"),
+          icon: AnimatedShieldCheckIcon,
+          badge: totpAccountCount > 0 ? totpAccountCount : undefined,
+        },
+        { id: "sends", label: t("nav.sends"), icon: AnimatedLinkIcon },
+      ],
+    },
+    {
+      title: locale === "en" ? "Tools" : "Herramientas",
+      items: [
+        { id: "generator", label: t("nav.generator"), icon: AnimatedRefreshIcon },
+        { id: "health", label: t("nav.health"), icon: AnimatedActivityIcon },
+        { id: "import_export", label: t("nav.importExport"), icon: AnimatedTransferIcon },
+      ],
+    },
+    {
+      title: locale === "en" ? "Manage" : "Gestión",
+      items: [
+        { id: "organizations", label: t("nav.organizations"), icon: AnimatedBuildingIcon },
+        { id: "settings", label: t("nav.settings"), icon: AnimatedSettingsIcon },
+      ],
+    },
   ];
 
-  const activeNavItem = navItems.find((n) => n.id === section) ?? navItems[0]!;
+  const allNavItems = navGroups.flatMap((g) => g.items);
+  const activeNavItem = allNavItems.find((n) => n.id === section) ?? allNavItems[0]!;
   const userEmail = engineRef.current.currentUser?.email ?? "";
   const userInitials = (userEmail.slice(0, 2) || "KL").toUpperCase();
 
@@ -458,116 +502,223 @@ function KlaveoWebAppInner() {
     <div className="flex h-screen w-screen overflow-hidden bg-[#15271F] text-text">
       {/* Barra lateral izquierda fija estilo Bitwarden (bit-side-nav) */}
       <nav
-        aria-label={t("nav.vault")}
+        aria-label="Klaveo"
         className={`flex shrink-0 flex-col bg-[#15271F] text-[#E4EEE8] transition-all duration-200 ${
-          sidebarCollapsed ? "w-[60px]" : "w-[232px]"
+          sidebarCollapsed ? "w-[64px]" : "w-[244px]"
         }`}
       >
-        <div className="flex h-14 items-center justify-between border-b border-[#264236] px-3">
-          {!sidebarCollapsed && (
-            <div className="flex items-center gap-2">
-              <KlaveoLogo size={22} showWordmark />
-            </div>
+        {/* Cabecera de marca Klaveo */}
+        <div
+          className={`flex h-14 items-center border-b border-[#264236] ${
+            sidebarCollapsed ? "justify-center px-2" : "justify-between px-3.5"
+          }`}
+        >
+          {!sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setSection("vault")}
+              className="flex items-center gap-2 text-left cursor-pointer"
+            >
+              <KlaveoLogo
+                size={24}
+                showWordmark
+                wordmarkClassName="text-[#FFFFFF] font-semibold tracking-tight text-[17px]"
+              />
+              <span className="rounded bg-[#1B3228] border border-[#264236] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#7CCBA2]">
+                VAULT
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => updatePrefs({ sidebarCollapsed: false })}
+              title="Klaveo"
+              className="flex h-9 w-9 items-center justify-center rounded-control hover:bg-[#1B3228] cursor-pointer"
+            >
+              <KlaveoLogo size={22} />
+            </button>
           )}
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => updatePrefs({ sidebarCollapsed: true })}
+              aria-label={t("nav.collapseSidebar")}
+              title={t("nav.collapseSidebar")}
+              className="flex h-7 w-7 items-center justify-center rounded-control text-[#93AB9D] hover:bg-[#1B3228] hover:text-[#FFFFFF] cursor-pointer"
+            >
+              <PanelLeftClose className="h-4 w-4" strokeWidth={1.6} />
+            </button>
+          )}
+        </div>
+
+        {/* Boton de busqueda rapida (Ctrl+K) dentro de la sidebar */}
+        <div className="px-2.5 pt-3 pb-1">
           <button
             type="button"
-            onClick={() => updatePrefs({ sidebarCollapsed: !sidebarCollapsed })}
-            aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
-            className="flex h-8 w-8 items-center justify-center rounded-control text-[#93AB9D] hover:bg-[#1B3228] hover:text-[#E4EEE8] cursor-pointer"
+            onClick={() => setPaletteOpen(true)}
+            title="Ctrl+K"
+            className={`flex h-9 w-full items-center rounded-control border border-[#264236] bg-[#0F1D17] text-[12.5px] text-[#93AB9D] transition-colors hover:border-[#2E8B62] hover:text-[#E4EEE8] cursor-pointer ${
+              sidebarCollapsed ? "justify-center px-0" : "justify-between px-2.5"
+            }`}
           >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} />
+            <span className="flex items-center gap-2 min-w-0">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[#7CCBA2]" strokeWidth={1.7} />
+              {!sidebarCollapsed && (
+                <span className="truncate">
+                  {locale === "en" ? "Quick search..." : "Búsqueda rápida..."}
+                </span>
+              )}
+            </span>
+            {!sidebarCollapsed && (
+              <kbd className="rounded border border-[#264236] bg-[#15271F] px-1.5 py-0.5 font-mono text-[10px] text-[#7CCBA2]">
+                Ctrl+K
+              </kbd>
             )}
           </button>
         </div>
 
-        <div className="flex flex-1 flex-col gap-0.5 p-2 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                onClick={() => setSection(item.id)}
-                onMouseEnter={() => setHoveredNav(item.id)}
-                onMouseLeave={() => setHoveredNav(null)}
-                className={`flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] transition-colors cursor-pointer ${
-                  active
-                    ? "bg-[#2E8B62] text-[#FFFFFF] font-medium"
-                    : "text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFFFFF]"
-                }`}
-              >
-                <Icon
-                  className="h-4 w-4 shrink-0"
-                  strokeWidth={1.6}
-                  animate={hoveredNav === item.id}
-                />
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-              </button>
-            );
-          })}
+        {/* Navegacion agrupada estilo Bitwarden */}
+        <div className="flex flex-1 flex-col gap-3.5 p-2.5 overflow-y-auto">
+          {navGroups.map((group, groupIdx) => (
+            <div key={group.title} className="flex flex-col gap-0.5">
+              {!sidebarCollapsed ? (
+                <div className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-[#7C9A8A]">
+                  {group.title}
+                </div>
+              ) : (
+                groupIdx > 0 && <div className="mx-2 my-1 h-px bg-[#264236]" />
+              )}
+
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.label}
+                    onClick={() => setSection(item.id)}
+                    onMouseEnter={() => setHoveredNav(item.id)}
+                    onMouseLeave={() => setHoveredNav(null)}
+                    className={`relative flex h-9 items-center rounded-control text-[13px] transition-colors cursor-pointer ${
+                      sidebarCollapsed ? "justify-center px-0" : "justify-between gap-2.5 px-2.5"
+                    } ${
+                      active
+                        ? "bg-[#2E8B62] text-[#FFFFFF] font-medium before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[3px] before:rounded-r-full before:bg-[#7CCBA2]"
+                        : "text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFFFFF]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={1.65}
+                        animate={hoveredNav === item.id}
+                      />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && item.badge !== undefined && (
+                      <span
+                        className={`rounded-pill px-1.5 py-0.5 font-mono text-[10.5px] leading-none ${
+                          active
+                            ? "bg-[#15271F]/35 text-[#FFFFFF]"
+                            : "bg-[#1B3228] text-[#93AB9D] border border-[#264236]"
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </div>
 
-        <div className="border-t border-[#264236] p-2 flex flex-col gap-0.5">
-          {!sidebarCollapsed && engineRef.current.offlineMode && (
-            <div className="px-2 pb-1.5">
-              <Badge variant="info">{t("common.localEncrypted")}</Badge>
+        {/* Pie de sidebar: estado criptografico + acciones de sesion */}
+        <div className="border-t border-[#264236] p-2.5 flex flex-col gap-1.5">
+          {!sidebarCollapsed && (
+            <div className="flex items-center justify-between rounded-control border border-[#264236] bg-[#0F1D17] px-2.5 py-1.5 text-[11px]">
+              <span className="flex items-center gap-1.5 text-[#C5D6CC]">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    engineRef.current.offlineMode ? "bg-[#5AA3C7]" : "bg-[#7CCBA2]"
+                  }`}
+                />
+                {engineRef.current.offlineMode
+                  ? t("common.localEncrypted")
+                  : locale === "en"
+                    ? "Synced · AES-256"
+                    : "Sincronizado · AES-256"}
+              </span>
+              {!engineRef.current.offlineMode && (
+                <button
+                  type="button"
+                  onClick={() => void handleSyncVault()}
+                  disabled={syncingVault}
+                  title={locale === "en" ? "Sync now" : "Sincronizar ahora"}
+                  className="text-[#7CCBA2] hover:text-white cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncingVault ? "animate-spin" : ""}`}
+                    strokeWidth={1.7}
+                  />
+                </button>
+              )}
             </div>
           )}
-          {!engineRef.current.offlineMode && (
+
+          <div className="flex flex-col gap-0.5">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => updatePrefs({ sidebarCollapsed: false })}
+                aria-label={t("nav.expandSidebar")}
+                title={t("nav.expandSidebar")}
+                className="flex h-9 items-center justify-center rounded-control text-[#93AB9D] hover:bg-[#1B3228] hover:text-[#FFFFFF] cursor-pointer"
+              >
+                <PanelLeftOpen className="h-4 w-4" strokeWidth={1.6} />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void handleSyncVault()}
-              onMouseEnter={() => setHoveredNav("sync")}
+              onClick={handleLock}
+              onMouseEnter={() => setHoveredNav("lock")}
               onMouseLeave={() => setHoveredNav(null)}
-              disabled={syncingVault}
-              title={locale === "en" ? "Sync vault" : "Sincronizar bóveda"}
-              className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFFFFF] cursor-pointer disabled:opacity-60"
+              title={`${t("vault.lock")} (Ctrl+L)`}
+              className={`flex h-9 items-center rounded-control text-[13px] text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFFFFF] cursor-pointer ${
+                sidebarCollapsed ? "justify-center px-0" : "justify-between px-2.5"
+              }`}
             >
-              <AnimatedRefreshIcon
-                className={`h-4 w-4 shrink-0 ${syncingVault ? "animate-spin" : ""}`}
-                strokeWidth={1.5}
-                animate={hoveredNav === "sync"}
-              />
+              <span className="flex items-center gap-2.5">
+                <AnimatedLockIcon
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={1.6}
+                  animate={hoveredNav === "lock"}
+                />
+                {!sidebarCollapsed && <span>{t("vault.lock")}</span>}
+              </span>
               {!sidebarCollapsed && (
-                <span>{locale === "en" ? "Sync vault" : "Sincronizar"}</span>
+                <kbd className="font-mono text-[10px] text-[#7C9A8A]">Ctrl+L</kbd>
               )}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={handleLock}
-            onMouseEnter={() => setHoveredNav("lock")}
-            onMouseLeave={() => setHoveredNav(null)}
-            title={t("vault.lock")}
-            className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFFFFF] cursor-pointer"
-          >
-            <AnimatedLockIcon
-              className="h-4 w-4 shrink-0"
-              strokeWidth={1.5}
-              animate={hoveredNav === "lock"}
-            />
-            {!sidebarCollapsed && <span>{t("vault.lock")}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            onMouseEnter={() => setHoveredNav("signout")}
-            onMouseLeave={() => setHoveredNav(null)}
-            title={t("auth.signOut")}
-            className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#E0675F] cursor-pointer"
-          >
-            <AnimatedLogOutIcon
-              className="h-4 w-4 shrink-0"
-              strokeWidth={1.5}
-              animate={hoveredNav === "signout"}
-            />
-            {!sidebarCollapsed && <span>{t("auth.signOut")}</span>}
-          </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              onMouseEnter={() => setHoveredNav("signout")}
+              onMouseLeave={() => setHoveredNav(null)}
+              title={t("auth.signOut")}
+              className={`flex h-9 items-center gap-2.5 rounded-control text-[13px] text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#E0675F] cursor-pointer ${
+                sidebarCollapsed ? "justify-center px-0" : "px-2.5"
+              }`}
+            >
+              <AnimatedLogOutIcon
+                className="h-4 w-4 shrink-0"
+                strokeWidth={1.6}
+                animate={hoveredNav === "signout"}
+              />
+              {!sidebarCollapsed && <span>{t("auth.signOut")}</span>}
+            </button>
+          </div>
         </div>
       </nav>
 
@@ -575,10 +726,13 @@ function KlaveoWebAppInner() {
       <div className="flex flex-1 flex-col overflow-hidden bg-bg lg:mt-2 lg:rounded-tl-[14px] lg:border-l lg:border-t lg:border-border">
         {/* Barra superior de pagina estilo Bitwarden */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-5">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <h1 className="truncate text-[17px] font-semibold tracking-tight text-text">
               {activeNavItem.label}
             </h1>
+            {activeNavItem.badge !== undefined && (
+              <Badge variant="neutral">{activeNavItem.badge}</Badge>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -613,14 +767,74 @@ function KlaveoWebAppInner() {
             <LocaleToggle locale={locale} onChange={setLocale} />
             <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
             {userEmail && (
-              <div
-                title={userEmail}
-                className="hidden sm:flex items-center gap-2 rounded-pill border border-border bg-bg pl-1 pr-2.5 py-0.5"
-              >
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-[#FFFFFF]">
-                  {userInitials}
-                </span>
-                <span className="max-w-[160px] truncate text-[12px] text-muted">{userEmail}</span>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  className="flex items-center gap-2 rounded-pill border border-border bg-bg pl-1 pr-2.5 py-0.5 hover:border-primary transition-colors cursor-pointer"
+                >
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-[#FFFFFF]">
+                    {userInitials}
+                  </span>
+                  <span className="hidden sm:inline max-w-[150px] truncate text-[12px] text-text">
+                    {userEmail}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-muted" strokeWidth={1.6} />
+                </button>
+                {accountMenuOpen && (
+                  <div
+                    onMouseLeave={() => setAccountMenuOpen(false)}
+                    className="absolute right-0 top-10 z-50 w-56 rounded-panel border border-border bg-surface p-1.5 shadow-elevated text-[12.5px]"
+                  >
+                    <div className="border-b border-border px-2.5 py-2 mb-1">
+                      <div className="font-semibold text-text truncate">{userEmail}</div>
+                      <div className="text-[11px] text-accent">Klaveo · Zero-Knowledge</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setSection("settings");
+                      }}
+                      className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-text hover:bg-raised cursor-pointer"
+                    >
+                      <span>{t("nav.settings")}</span>
+                    </button>
+                    {!engineRef.current.offlineMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          void handleSyncVault();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-text hover:bg-raised cursor-pointer"
+                      >
+                        <span>{locale === "en" ? "Sync vault now" : "Sincronizar bóveda"}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        handleLock();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-text hover:bg-raised cursor-pointer"
+                    >
+                      <span>{t("vault.lock")}</span>
+                    </button>
+                    <div className="my-1 h-px bg-border" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        handleSignOut();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-danger hover:bg-raised cursor-pointer"
+                    >
+                      <span>{t("auth.signOut")}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

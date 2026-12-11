@@ -367,10 +367,16 @@ function AdminConsoleInner() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#15271F] text-text">
       {/* Barra lateral fija estilo Bitwarden Admin Console */}
-      <aside className="flex w-[240px] shrink-0 flex-col bg-[#15271F] text-[#E4EEE8]">
+      <aside className="flex w-[244px] shrink-0 flex-col bg-[#15271F] text-[#E4EEE8]">
         <div className="flex h-14 items-center justify-between border-b border-[#264236] px-4">
-          <KlaveoLogo size={22} showWordmark />
-          <Badge variant="primary">{t("admin.badge")}</Badge>
+          <KlaveoLogo
+            size={24}
+            showWordmark
+            wordmarkClassName="text-[#FFFFFF] font-semibold tracking-tight text-[17px]"
+          />
+          <span className="rounded bg-[#1B3228] border border-[#264236] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#7CCBA2]">
+            ADMIN
+          </span>
         </div>
 
         <div className="border-b border-[#264236] px-4 py-3">
