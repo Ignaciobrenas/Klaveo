@@ -10,6 +10,8 @@ import {
   bytesToBase64Url,
   bytesToHex,
   changeMasterPassword,
+  computeIntegritySeal,
+  computePublicKeyFingerprint,
   constantTimeEqual,
   createCipherKey,
   createKdfParams,
@@ -17,31 +19,39 @@ import {
   decryptString,
   deriveMasterKeys,
   encryptJson,
+  encryptJsonPadded,
   encryptString,
   evaluatePasswordStrength,
   generateOrganizationKeyForMember,
   generatePassphrase,
   generatePassword,
   generateProtectedUserKey,
+  generateRecoveryKey,
   generateTotp,
   generateTotpSecret,
   generateTotpWithNext,
   generateUserRsaKeyPair,
   hexToBytes,
+  padPlaintext,
   parseAnyOtpAuthInput,
   parseHibpRangeResponse,
   parseOtpAuthUri,
+  parseRecoveryKey,
   rewrapCipherKey,
   rotateUserKey,
   shareOrganizationKeyWithMember,
   unlockUserKey,
   unlockUserPrivateKey,
+  unpadPlaintext,
   unwrapCipherKey,
   unwrapOrganizationKey,
+  unwrapUserKeyWithRecoveryKey,
   utf8ToBytes,
   validateKdfParams,
   VaultKeySession,
+  verifyIntegritySeal,
   verifyTotp,
+  wrapUserKeyWithRecoveryKey,
   zeroize,
 } from "./index.js";
 
@@ -350,5 +360,94 @@ describe("Generador, TOTP, fortaleza y HIBP", () => {
     expect(hibp.suffix).toBe("1E4C9B93F3F0682250B6CF8331B7EE68FD8");
     const mockResponse = `00000000000000000000000000000000000:1\n${hibp.suffix}:9545824\n`;
     expect(parseHibpRangeResponse(mockResponse, hibp.suffix)).toBe(9545824);
+  });
+});
+
+describe("Cifrado v2 con padding, recuperacion 256-bit, sello HMAC y huella RSA", () => {
+  it("oculta la longitud del texto plano con padding ISO 7816-4 en formato v2", async () => {
+    const raw = utf8ToBytes("hola");
+    const padded = padPlaintext(raw, 64);
+    expect(padded.length).toBe(64);
+    expect(unpadPlaintext(padded)).toEqual(raw);
+
+    const kdf = createKdfParams(TEST_KDF);
+    const { protectionKey } = await deriveMasterKeys("ClaveV2!2026", base64UrlToBytes(kdf.salt), kdf);
+    const aad = buildCipherAad({ userId: "u-v2", cipherId: "c-v2", purpose: "cipher-data" });
+
+    const encShort = await encryptJsonPadded(protectionKey, { p: "a" }, aad, 64);
+    const encMedium = await encryptJsonPadded(
+      protectionKey,
+      { p: "contrasena-mucho-mas-larga-12345" },
+      aad,
+      64,
+    );
+    expect(encShort.startsWith("v2.aes256gcm-pad.")).toBe(true);
+    expect(encMedium.startsWith("v2.aes256gcm-pad.")).toBe(true);
+    // Ambos caben en el mismo bloque de 64 bytes -> longitud cifrada identica
+    expect(encShort.length).toBe(encMedium.length);
+
+    const dec = await decryptJson<{ p: string }>(protectionKey, encMedium, aad);
+    expect(dec.p).toBe("contrasena-mucho-mas-larga-12345");
+  });
+
+  it("separa localVerifier de authHash y verifica sellos HMAC-SHA256 de integridad", async () => {
+    const kdf = createKdfParams(TEST_KDF);
+    const material = await deriveMasterKeys("SelloHmac!2026", base64UrlToBytes(kdf.salt), kdf);
+    expect(material.localVerifier).not.toBe(material.authHash);
+    expect(material.localVerifier.length).toBeGreaterThan(20);
+
+    const canonical = JSON.stringify({ version: 2, userId: "u-1", ciphers: ["a", "b"] });
+    const seal = await computeIntegritySeal(material.cacheMacKey, canonical);
+    expect(seal.startsWith("v1.hmacsha256.")).toBe(true);
+    expect(await verifyIntegritySeal(material.cacheMacKey, canonical, seal)).toBe(true);
+    expect(await verifyIntegritySeal(material.cacheMacKey, canonical + " ", seal)).toBe(false);
+  });
+
+  it("genera clave de recuperacion de 256 bits, envuelve userKey y la recupera", async () => {
+    const kdf = createKdfParams(TEST_KDF);
+    const { protectionKey } = await deriveMasterKeys("MasterRec!2026", base64UrlToBytes(kdf.salt), kdf);
+    const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey, "usr-rec");
+    const secret = await encryptString(userKey, "dato-critico-recuperable");
+
+    const recoveryKey = generateRecoveryKey();
+    expect(recoveryKey.startsWith("KLAV-")).toBe(true);
+    expect(parseRecoveryKey(recoveryKey).length).toBe(32);
+
+    const recoveryWrappedUserKey = await wrapUserKeyWithRecoveryKey({
+      protectionKey,
+      protectedUserKey,
+      recoveryKey,
+      userId: "usr-rec",
+    });
+
+    const recoveredUserKey = await unwrapUserKeyWithRecoveryKey({
+      recoveryWrappedUserKey,
+      recoveryKey,
+      userId: "usr-rec",
+    });
+    expect(await decryptString(recoveredUserKey, secret)).toBe("dato-critico-recuperable");
+
+    // Una clave de recuperacion distinta debe fallar
+    const wrongRecoveryKey = generateRecoveryKey();
+    await expect(
+      unwrapUserKeyWithRecoveryKey({
+        recoveryWrappedUserKey,
+        recoveryKey: wrongRecoveryKey,
+        userId: "usr-rec",
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("calcula una huella determinista de 5 palabras para claves publicas RSA", async () => {
+    const kdf = createKdfParams(TEST_KDF);
+    const { protectionKey } = await deriveMasterKeys("HuellaRsa!2026", base64UrlToBytes(kdf.salt), kdf);
+    const { userKey } = await generateProtectedUserKey(protectionKey, "usr-fp");
+    const rsa = await generateUserRsaKeyPair(userKey, "usr-fp", 2048);
+
+    const fp1 = await computePublicKeyFingerprint(rsa.publicKeySpki, "alice@klaveo.es");
+    const fp2 = await computePublicKeyFingerprint(rsa.publicKeySpki, "ALICE@KLAVEO.ES");
+    expect(fp1.words).toHaveLength(5);
+    expect(fp1.phrase).toBe(fp2.phrase);
+    expect(fp1.hex).toMatch(/^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/);
   });
 });

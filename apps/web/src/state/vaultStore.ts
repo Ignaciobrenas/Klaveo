@@ -3,19 +3,27 @@ import {
   base64UrlToBytes,
   buildCipherAad,
   bytesToBase64Url,
+  computeIntegritySeal,
+  constantTimeEqual,
   createCipherKey,
   createKdfParams,
   decryptJson,
   deriveMasterKeys,
-  encryptJson,
+  encryptJsonPadded,
   generateProtectedUserKey,
+  generateRecoveryKey,
   generateUserRsaKeyPair,
   importSymmetricKey,
   type KdfParams,
   randomBytes,
+  RSA_DEFAULT_MODULUS_BITS,
   unlockUserKey,
   unwrapCipherKey,
+  utf8ToBytes,
   VaultKeySession,
+  verifyIntegritySeal,
+  wrapUserKeyWithRecoveryKey,
+  zeroize,
 } from "@klaveo/crypto";
 import { KlaveoClient } from "@klaveo/sdk";
 import type {
@@ -44,12 +52,17 @@ export interface VaultCipher {
 }
 
 export interface EncryptedLocalVaultRecord {
-  version: 1;
+  version: 1 | 2;
   userId: string;
   email: string;
   name: string;
   kdfParams: KdfParams;
-  authHashCheck: string;
+  /** Verificador local derivado via HKDF separado (nunca se almacena el authHash de servidor en v2) */
+  localVerifier?: string;
+  /** Campo heredado v1 mantenido solo para compatibilidad de lectura */
+  authHashCheck?: string;
+  /** Sello HMAC-SHA256 sobre la estructura canonica para detectar manipulacion de metadatos */
+  integritySeal?: string;
   protectedUserKey: string;
   publicKey: string;
   protectedPrivateKey: string;
@@ -67,6 +80,22 @@ export interface EncryptedLocalVaultRecord {
     dataEnc: string;
   }>;
   authenticatorAccounts?: Array<{ id: string; dataEnc: string }>;
+}
+
+function canonicalizeCacheForSeal(record: Omit<EncryptedLocalVaultRecord, "integritySeal">): string {
+  return JSON.stringify({
+    version: record.version,
+    userId: record.userId,
+    email: record.email,
+    kdfParams: record.kdfParams,
+    localVerifier: record.localVerifier ?? "",
+    protectedUserKey: record.protectedUserKey,
+    publicKey: record.publicKey,
+    protectedPrivateKey: record.protectedPrivateKey,
+    folders: record.folders,
+    ciphers: record.ciphers,
+    authenticatorAccounts: record.authenticatorAccounts ?? [],
+  });
 }
 
 const OFFLINE_CACHE_KEY = "klaveo-encrypted-vault-v1";
@@ -108,7 +137,9 @@ export class ClientVaultEngine {
   public readonly session = new VaultKeySession();
   public readonly sdk: KlaveoClient;
   public offlineMode = false;
+  public cacheIntegrityVerified = false;
   public policies: OrgPolicies = orgPoliciesSchema.parse({});
+  private lastLocalVerifier = "";
   public currentUser: {
     id: string;
     email: string;
@@ -136,9 +167,9 @@ export class ClientVaultEngine {
     ciphers: VaultCipher[];
     authenticatorAccounts: AuthenticatorAccount[];
   }> {
-    const kdfParams = createKdfParams({ memoryKiB: 32768, iterations: 3, parallelism: 2 });
+    const kdfParams = createKdfParams();
     const saltBytes = base64UrlToBytes(kdfParams.salt);
-    const { authHash, protectionKey } = await deriveMasterKeys(
+    const { authHash, localVerifier, protectionKey, cacheMacKey } = await deriveMasterKeys(
       params.masterPassword,
       saltBytes,
       kdfParams,
@@ -146,7 +177,7 @@ export class ClientVaultEngine {
 
     const localUserId = crypto.randomUUID();
     const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey);
-    const rsa = await generateUserRsaKeyPair(userKey, undefined, 2048);
+    const rsa = await generateUserRsaKeyPair(userKey, undefined, RSA_DEFAULT_MODULUS_BITS);
 
     // Intentar registro contra la API; si no esta levantada, operar en modo local cifrado
     let finalUserId: string = localUserId;
@@ -179,14 +210,16 @@ export class ClientVaultEngine {
       twoFactorEnabled: false,
     };
 
-    this.session.unlock({ userKey, privateKey: rsa.privateKey });
+    this.lastLocalVerifier = localVerifier;
+    this.cacheIntegrityVerified = true;
+    this.session.unlock({ userKey, privateKey: rsa.privateKey, cacheMacKey });
 
     // Boveda inicialmente vacia sin datos ficticios ni de demostracion
     const emptyFolders: VaultFolder[] = [];
     const emptyCiphers: VaultCipher[] = [];
     const emptyAuthenticator: AuthenticatorAccount[] = [];
 
-    await this.persistEncryptedCache(authHash, emptyFolders, emptyCiphers, emptyAuthenticator);
+    await this.persistEncryptedCache(localVerifier, emptyFolders, emptyCiphers, emptyAuthenticator);
     return {
       folders: emptyFolders,
       ciphers: emptyCiphers,
@@ -212,7 +245,7 @@ export class ClientVaultEngine {
     // 1. Intentar autenticacion remota contra API si esta disponible
     try {
       const pre = await this.sdk.prelogin(params.email);
-      const { authHash, protectionKey } = await deriveMasterKeys(
+      const { authHash, localVerifier, protectionKey, cacheMacKey } = await deriveMasterKeys(
         params.masterPassword,
         base64UrlToBytes(pre.kdfParams.salt),
         pre.kdfParams,
@@ -241,7 +274,9 @@ export class ClientVaultEngine {
         protectedPrivateKey: res.user.protectedPrivateKey,
         twoFactorEnabled: res.user.twoFactorEnabled,
       };
-      this.session.unlock({ userKey });
+      this.lastLocalVerifier = localVerifier;
+      this.cacheIntegrityVerified = true;
+      this.session.unlock({ userKey, cacheMacKey });
       this.offlineMode = false;
 
       const synced = await this.sdk.sync();
@@ -306,7 +341,7 @@ export class ClientVaultEngine {
         }
       }
 
-      await this.persistEncryptedCache(authHash, folders, ciphers, localAuthAccounts);
+      await this.persistEncryptedCache(localVerifier, folders, ciphers, localAuthAccounts);
       return { folders, ciphers, authenticatorAccounts: localAuthAccounts };
     } catch (apiErr) {
       // Si el error es una respuesta explicita 401/423 de la API, propagarlo sin fallback
@@ -325,17 +360,46 @@ export class ClientVaultEngine {
       throw new Error("No se encontro cuenta local ni conexion con el servidor. Crea una cuenta nueva.");
     }
 
-    const { authHash, protectionKey } = await deriveMasterKeys(
+    const { authHash, localVerifier, protectionKey, cacheMacKey } = await deriveMasterKeys(
       params.masterPassword,
       base64UrlToBytes(cached.kdfParams.salt),
       cached.kdfParams,
     );
-    if (authHash !== cached.authHashCheck) {
+    const expectedVerifier = cached.localVerifier ?? cached.authHashCheck ?? "";
+    const candidateVerifier = cached.localVerifier ? localVerifier : authHash;
+    const expectedBytes = utf8ToBytes(expectedVerifier);
+    const candidateBytes = utf8ToBytes(candidateVerifier);
+    const verifierMatch = constantTimeEqual(expectedBytes, candidateBytes);
+    zeroize(expectedBytes, candidateBytes);
+    if (!verifierMatch) {
       throw new Error("La contraseña maestra no es correcta.");
     }
 
-    const userKey = await unlockUserKey(protectionKey, cached.protectedUserKey, cached.userId);
-    this.session.unlock({ userKey });
+    // Verificar sello HMAC-SHA256 anti-manipulacion cuando existe en la cache v2
+    if (cached.integritySeal) {
+      const { integritySeal, ...rest } = cached;
+      const sealValid = await verifyIntegritySeal(
+        cacheMacKey,
+        canonicalizeCacheForSeal(rest),
+        integritySeal,
+      );
+      if (!sealValid) {
+        throw new Error(
+          "Integridad de la bóveda local comprometida (sello HMAC-SHA256 inválido).",
+        );
+      }
+      this.cacheIntegrityVerified = true;
+    } else {
+      this.cacheIntegrityVerified = false;
+    }
+
+    const userKey = await unlockUserKey(
+      protectionKey,
+      cached.protectedUserKey,
+      cached.userId,
+    ).catch(() => unlockUserKey(protectionKey, cached.protectedUserKey));
+    this.lastLocalVerifier = localVerifier;
+    this.session.unlock({ userKey, cacheMacKey });
     this.offlineMode = true;
     this.currentUser = {
       id: cached.userId,
@@ -414,7 +478,7 @@ export class ClientVaultEngine {
 
     const encFolders = [];
     for (const f of folders) {
-      const nameEnc = await encryptJson(
+      const nameEnc = await encryptJsonPadded(
         userKey,
         { name: f.name },
         buildCipherAad({ userId, cipherId: f.id, purpose: "folder-name" }),
@@ -428,7 +492,7 @@ export class ClientVaultEngine {
         userId,
         cipherId: c.id,
       });
-      const dataEnc = await encryptJson(
+      const dataEnc = await encryptJsonPadded(
         cipherKey,
         c.data,
         buildCipherAad({ userId, cipherId: c.id, purpose: "cipher-data" }),
@@ -449,7 +513,7 @@ export class ClientVaultEngine {
 
     const encAuthAccounts = [];
     for (const acc of authenticatorAccounts) {
-      const dataEnc = await encryptJson(
+      const dataEnc = await encryptJsonPadded(
         userKey,
         acc,
         buildCipherAad({ userId, cipherId: acc.id, purpose: "totp-account" }),
@@ -457,19 +521,31 @@ export class ClientVaultEngine {
       encAuthAccounts.push({ id: acc.id, dataEnc });
     }
 
-    saveEncryptedCache({
-      version: 1,
+    const verifierToStore = this.lastLocalVerifier || authHashCheck;
+    const baseRecord: Omit<EncryptedLocalVaultRecord, "integritySeal"> = {
+      version: 2,
       userId,
       email: this.currentUser.email,
       name: this.currentUser.name,
       kdfParams: this.currentUser.kdfParams,
-      authHashCheck,
+      localVerifier: verifierToStore,
       protectedUserKey: this.currentUser.protectedUserKey,
       publicKey: this.currentUser.publicKey,
       protectedPrivateKey: this.currentUser.protectedPrivateKey,
       folders: encFolders,
       ciphers: encCiphers,
       authenticatorAccounts: encAuthAccounts,
+    };
+
+    const macKey = this.session.getCacheMacKey();
+    const integritySeal = macKey
+      ? await computeIntegritySeal(macKey, canonicalizeCacheForSeal(baseRecord))
+      : undefined;
+    this.cacheIntegrityVerified = Boolean(integritySeal);
+
+    saveEncryptedCache({
+      ...baseRecord,
+      integritySeal,
     });
   }
 
@@ -480,7 +556,7 @@ export class ClientVaultEngine {
     if (this.offlineMode || !this.currentUser || !this.session.isUnlocked()) return folder;
     try {
       const userKey = this.session.requireUserKey();
-      const nameEnc = await encryptJson(
+      const nameEnc = await encryptJsonPadded(
         userKey,
         { name: folder.name },
         buildCipherAad({ userId: this.currentUser.id, cipherId: folder.id, purpose: "folder-name" }),
@@ -504,7 +580,7 @@ export class ClientVaultEngine {
         userId,
         cipherId: cipher.id,
       });
-      const dataEnc = await encryptJson(
+      const dataEnc = await encryptJsonPadded(
         cipherKey,
         cipher.data,
         buildCipherAad({ userId, cipherId: cipher.id, purpose: "cipher-data" }),
@@ -631,13 +707,23 @@ export class ClientVaultEngine {
     maxAccess: number;
   }): Promise<{ id: string; title: string; url: string; expiresAt: string; maxAccess: number }> {
     const rawKey = randomBytes(32);
-    const sendKey = await importSymmetricKey(rawKey, false);
-    const keyFragment = bytesToBase64Url(rawKey);
+    let keyFragment = "";
+    let dataEnc = "";
     const expiresAt = new Date(Date.now() + params.hours * 3600_000).toISOString();
-    const dataEnc = await encryptJson(sendKey, {
-      title: params.title,
-      secretText: params.secretText,
-    });
+    try {
+      const sendKey = await importSymmetricKey(rawKey, false);
+      keyFragment = bytesToBase64Url(rawKey);
+      dataEnc = await encryptJsonPadded(
+        sendKey,
+        {
+          title: params.title,
+          secretText: params.secretText,
+        },
+        buildCipherAad({ purpose: "klaveo-send-v1" }),
+      );
+    } finally {
+      zeroize(rawKey);
+    }
 
     let id: string = crypto.randomUUID();
     if (!this.offlineMode) {
@@ -663,7 +749,40 @@ export class ClientVaultEngine {
     };
   }
 
+  /**
+   * Genera una clave de recuperacion zero-knowledge de 256 bits y envuelve la clave de usuario con ella.
+   */
+  public async generateRecoveryKit(masterPassword: string): Promise<{
+    recoveryKey: string;
+    recoveryWrappedUserKey: string;
+  }> {
+    const user = this.currentUser;
+    if (!user) {
+      throw new Error("No hay una cuenta activa para generar el kit de recuperación.");
+    }
+    const { protectionKey } = await deriveMasterKeys(
+      masterPassword,
+      base64UrlToBytes(user.kdfParams.salt),
+      user.kdfParams,
+    );
+    const recoveryKey = generateRecoveryKey();
+    const recoveryWrappedUserKey = await wrapUserKeyWithRecoveryKey({
+      protectionKey,
+      protectedUserKey: user.protectedUserKey,
+      recoveryKey,
+      userId: user.id,
+    }).catch(() =>
+      wrapUserKeyWithRecoveryKey({
+        protectionKey,
+        protectedUserKey: user.protectedUserKey,
+        recoveryKey,
+      }),
+    );
+    return { recoveryKey, recoveryWrappedUserKey };
+  }
+
   public lock(): void {
     this.session.lock();
+    this.lastLocalVerifier = "";
   }
 }

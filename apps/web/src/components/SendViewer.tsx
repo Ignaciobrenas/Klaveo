@@ -1,7 +1,13 @@
 // Visor zero-knowledge de envios efimeros (/send/:id#<clave>): descifrado exclusivo en el navegador
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Check, Clock, Copy, ShieldCheck } from "lucide-react";
-import { base64UrlToBytes, decryptJson, importSymmetricKey } from "@klaveo/crypto";
+import {
+  base64UrlToBytes,
+  buildCipherAad,
+  decryptJson,
+  importSymmetricKey,
+  zeroize,
+} from "@klaveo/crypto";
 import type { Locale } from "@klaveo/shared";
 import {
   AuthSmokeBackdrop,
@@ -75,10 +81,19 @@ export const SendViewer: React.FC<SendViewerProps> = ({
           remainingAccesses: number;
           expiresAt: string;
         };
-        const aesKey = await importSymmetricKey(base64UrlToBytes(keyFragment), false);
+        const rawKeyBytes = base64UrlToBytes(keyFragment);
+        let aesKey: CryptoKey;
+        try {
+          aesKey = await importSymmetricKey(rawKeyBytes, false);
+        } finally {
+          zeroize(rawKeyBytes);
+        }
         const decrypted = await decryptJson<{ title: string; secretText: string }>(
           aesKey,
           raw.dataEnc,
+          buildCipherAad({ purpose: "klaveo-send-v1" }),
+        ).catch(() =>
+          decryptJson<{ title: string; secretText: string }>(aesKey, raw.dataEnc),
         );
         if (active) {
           setPayload({

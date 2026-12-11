@@ -18,20 +18,23 @@ export function zeroize(...buffers: Array<Uint8Array | null | undefined>): void 
 export class VaultKeySession {
   private userKey: CryptoKey | null = null;
   private privateKey: CryptoKey | null = null;
+  private cacheMacKey: CryptoKey | null = null;
   private orgKeys = new Map<string, CryptoKey>();
   private unlockedAt: number | null = null;
 
   /**
-   * Establece la clave de usuario y opcionalmente la clave privada RSA y claves de organizacion.
+   * Establece la clave de usuario y opcionalmente la clave privada RSA, clave HMAC de cache y claves de organizacion.
    */
   public unlock(params: {
     userKey: CryptoKey;
     privateKey?: CryptoKey | null;
+    cacheMacKey?: CryptoKey | null;
     orgKeys?: Record<string, CryptoKey>;
   }): void {
     this.lock();
     this.userKey = params.userKey;
     this.privateKey = params.privateKey ?? null;
+    this.cacheMacKey = params.cacheMacKey ?? null;
     if (params.orgKeys) {
       for (const [orgId, key] of Object.entries(params.orgKeys)) {
         this.orgKeys.set(orgId, key);
@@ -86,11 +89,19 @@ export class VaultKeySession {
   }
 
   /**
+   * Obtiene la clave HMAC-SHA256 de sellado de cache local o null si no se cargo.
+   */
+  public getCacheMacKey(): CryptoKey | null {
+    return this.cacheMacKey;
+  }
+
+  /**
    * Bloquea la sesion eliminando todas las referencias a CryptoKey en memoria.
    */
   public lock(): void {
     this.userKey = null;
     this.privateKey = null;
+    this.cacheMacKey = null;
     this.orgKeys.clear();
     this.unlockedAt = null;
   }

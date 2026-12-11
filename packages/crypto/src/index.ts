@@ -8,3 +8,4 @@ export * from "./rsa.js";
 export * from "./generator.js";
 export * from "./totp.js";
 export * from "./strength.js";
+export * from "./recovery.js";
