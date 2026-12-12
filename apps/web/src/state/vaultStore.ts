@@ -2,6 +2,7 @@
 import {
   base64UrlToBytes,
   buildCipherAad,
+  bytesToBase64Url,
   createCipherKey,
   createKdfParams,
   decryptJson,
@@ -9,7 +10,9 @@ import {
   encryptJson,
   generateProtectedUserKey,
   generateUserRsaKeyPair,
+  importSymmetricKey,
   type KdfParams,
+  randomBytes,
   unlockUserKey,
   unwrapCipherKey,
   VaultKeySession,
@@ -552,6 +555,106 @@ export class ClientVaultEngine {
     } catch {
       // Ignorar fallo transitorio de red
     }
+  }
+
+  /**
+   * Descarga y descifra el estado mas reciente de la boveda desde la API remota.
+   */
+  public async syncFromServer(
+    authHashCheck: string,
+    authenticatorAccounts: AuthenticatorAccount[],
+  ): Promise<{ folders: VaultFolder[]; ciphers: VaultCipher[] } | null> {
+    if (this.offlineMode || !this.currentUser || !this.session.isUnlocked()) return null;
+    try {
+      const userKey = this.session.requireUserKey();
+      const userId = this.currentUser.id;
+      const synced = await this.sdk.sync();
+      this.policies = synced.policies;
+
+      const folders: VaultFolder[] = [];
+      for (const f of synced.folders) {
+        const name = await decryptJson<{ name: string }>(
+          userKey,
+          f.nameEnc,
+          buildCipherAad({ userId, cipherId: f.id, purpose: "folder-name" }),
+        )
+          .then((r) => r.name)
+          .catch(() => "Carpeta");
+        folders.push({ id: f.id, name });
+      }
+
+      const ciphers: VaultCipher[] = [];
+      for (const c of synced.ciphers) {
+        try {
+          const itemKey = await unwrapCipherKey(userKey, c.keyEnc, { userId, cipherId: c.id });
+          const data = await decryptJson<DecryptedCipherData>(
+            itemKey,
+            c.dataEnc,
+            buildCipherAad({ userId, cipherId: c.id, purpose: "cipher-data" }),
+          );
+          ciphers.push({
+            id: c.id,
+            type: c.type,
+            folderId: c.folderId,
+            orgId: c.orgId,
+            favorite: c.favorite,
+            deletedAt: c.deletedAt,
+            revision: c.revision,
+            updatedAt: c.updatedAt,
+            data,
+          });
+        } catch {
+          // Omitir elementos cuya clave pertenezca a otra organizacion
+        }
+      }
+
+      await this.persistEncryptedCache(authHashCheck, folders, ciphers, authenticatorAccounts);
+      return { folders, ciphers };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Crea un envio efimero cifrado con una clave aleatoria de 256 bits colocada solo en el fragmento URL.
+   */
+  public async createEncryptedSend(params: {
+    title: string;
+    secretText: string;
+    hours: number;
+    maxAccess: number;
+  }): Promise<{ id: string; title: string; url: string; expiresAt: string; maxAccess: number }> {
+    const rawKey = randomBytes(32);
+    const sendKey = await importSymmetricKey(rawKey, false);
+    const keyFragment = bytesToBase64Url(rawKey);
+    const expiresAt = new Date(Date.now() + params.hours * 3600_000).toISOString();
+    const dataEnc = await encryptJson(sendKey, {
+      title: params.title,
+      secretText: params.secretText,
+    });
+
+    let id: string = crypto.randomUUID();
+    if (!this.offlineMode) {
+      try {
+        const res = await this.sdk.createSend({
+          type: "text",
+          dataEnc,
+          expiresAt,
+          maxAccess: params.maxAccess,
+        });
+        id = res.id;
+      } catch {
+        // Fallback local si la API no esta disponible
+      }
+    }
+
+    return {
+      id,
+      title: params.title,
+      url: `${window.location.origin}/send/${id}#${keyFragment}`,
+      expiresAt,
+      maxAccess: params.maxAccess,
+    };
   }
 
   public lock(): void {
