@@ -186,26 +186,48 @@ export const ImportExportView: React.FC<{
 export const SendsView: React.FC<{
   locale: Locale;
   onCopy: (label: string, value: string) => void;
-}> = ({ locale, onCopy }) => {
+  onCreateSend?: (payload: {
+    title: string;
+    secretText: string;
+    hours: number;
+    maxAccess: number;
+  }) => Promise<{ id: string; title: string; url: string; expiresAt: string; maxAccess: number }>;
+}> = ({ locale, onCopy, onCreateSend }) => {
   const [title, setTitle] = useState("");
   const [secretText, setSecretText] = useState("");
   const [maxAccess, setMaxAccess] = useState(3);
   const [hours, setHours] = useState(24);
+  const [creating, setCreating] = useState(false);
   const [sends, setSends] = useState<
     Array<{ id: string; title: string; url: string; expiresAt: string; maxAccess: number }>
   >([]);
   const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !secretText.trim()) return;
-    const id = crypto.randomUUID();
-    const expiresAt = new Date(Date.now() + hours * 3600_000).toISOString();
-    const keyFragment = crypto.randomUUID().replace(/-/g, "");
-    const url = `${window.location.origin}/send/${id}#${keyFragment}`;
-    setSends((prev) => [{ id, title, url, expiresAt, maxAccess }, ...prev]);
-    setTitle("");
-    setSecretText("");
+    setCreating(true);
+    try {
+      const created = onCreateSend
+        ? await onCreateSend({
+            title: title.trim(),
+            secretText,
+            hours,
+            maxAccess,
+          })
+        : {
+            id: crypto.randomUUID(),
+            title: title.trim(),
+            url: `${window.location.origin}/send/${crypto.randomUUID()}#${crypto.randomUUID().replace(/-/g, "")}`,
+            expiresAt: new Date(Date.now() + hours * 3600_000).toISOString(),
+            maxAccess,
+          };
+      setSends((prev) => [created, ...prev]);
+      setTitle("");
+      setSecretText("");
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -251,7 +273,7 @@ export const SendsView: React.FC<{
           />
         </div>
         <div>
-          <Button type="submit">
+          <Button type="submit" loading={creating}>
             <Link2 className="h-4 w-4" strokeWidth={1.5} />
             {t("sends.createBtn")}
           </Button>

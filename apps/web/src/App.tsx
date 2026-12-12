@@ -99,6 +99,7 @@ function KlaveoWebAppInner() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [autoLockMinutes, setAutoLockMinutes] = useState(15);
+  const [syncingVault, setSyncingVault] = useState(false);
 
   // Estado de cuenta atras visible del portapapeles
   const [clipboardRemaining, setClipboardRemaining] = useState<number>(0);
@@ -273,6 +274,28 @@ function KlaveoWebAppInner() {
     }
   };
 
+  const handleSyncVault = async () => {
+    setSyncingVault(true);
+    try {
+      const synced = await engineRef.current.syncFromServer(
+        lastAuthHash || loadEncryptedCache()?.authHashCheck || "local",
+        authAccounts,
+      );
+      if (synced) {
+        setFolders(synced.folders);
+        setCiphers(synced.ciphers);
+        pushToast({
+          message:
+            locale === "en"
+              ? `Vault synced (${synced.ciphers.length} items).`
+              : `Bóveda sincronizada (${synced.ciphers.length} elementos).`,
+        });
+      }
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
   const handleSignOut = () => {
     engineRef.current.lock();
     clearEncryptedCache();
@@ -439,6 +462,26 @@ function KlaveoWebAppInner() {
             </div>
           )}
           <div className="flex flex-col gap-0.5">
+            {!engineRef.current.offlineMode && (
+              <button
+                type="button"
+                onClick={() => void handleSyncVault()}
+                onMouseEnter={() => setHoveredNav("sync")}
+                onMouseLeave={() => setHoveredNav(null)}
+                disabled={syncingVault}
+                title={locale === "en" ? "Sync vault" : "Sincronizar bóveda"}
+                className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-accent cursor-pointer disabled:opacity-60"
+              >
+                <AnimatedRefreshIcon
+                  className={`h-4 w-4 shrink-0 ${syncingVault ? "animate-spin" : ""}`}
+                  strokeWidth={1.5}
+                  animate={hoveredNav === "sync"}
+                />
+                {!sidebarCollapsed && (
+                  <span>{locale === "en" ? "Sync now" : "Sincronizar"}</span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleLock}
@@ -596,7 +639,11 @@ function KlaveoWebAppInner() {
 
           {section === "sends" && (
             <AnimatedPage pageKey="sends">
-              <SendsView locale={locale} onCopy={copySecret} />
+              <SendsView
+                locale={locale}
+                onCopy={copySecret}
+                onCreateSend={(payload) => engineRef.current.createEncryptedSend(payload)}
+              />
             </AnimatedPage>
           )}
 
