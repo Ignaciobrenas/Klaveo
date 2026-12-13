@@ -1,6 +1,7 @@
 // Boveda principal en tres columnas con bordes redondeados, temas claro/oscuro e i18n completo (es/en)
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Clock,
   Copy,
   CreditCard,
@@ -15,13 +16,19 @@ import {
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
+  Sparkles,
   Star,
   Trash2,
   User,
 } from "lucide-react";
-import { generatePassword, generateTotpWithNext } from "@klaveo/crypto";
-import type { CipherType, DecryptedCipherData, Locale } from "@klaveo/shared";
-import { translate } from "@klaveo/shared";
+import {
+  evaluatePasswordStrength,
+  generatePassphrase,
+  generatePassword,
+  generateTotpWithNext,
+} from "@klaveo/crypto";
+import { type CipherType, type DecryptedCipherData, isInsecureUrl, type Locale, translate } from "@klaveo/shared";
 import {
   AnimatedPage,
   Button,
@@ -41,6 +48,7 @@ export interface VaultWorkspaceProps {
   folders: VaultFolder[];
   ciphers: VaultCipher[];
   selectedId: string | null;
+  privacyMode?: boolean;
   onSelectId: (id: string | null) => void;
   onSaveCipher: (cipher: VaultCipher) => void;
   onTrashCipher: (id: string) => void;
@@ -65,6 +73,7 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   folders,
   ciphers,
   selectedId,
+  privacyMode = false,
   onSelectId,
   onSaveCipher,
   onTrashCipher,
@@ -312,7 +321,11 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[13px] font-medium text-text">
+                      <span
+                        className={`truncate text-[13px] font-medium text-text transition-all ${
+                          privacyMode ? "blur-[5px] hover:blur-none select-none" : ""
+                        }`}
+                      >
                         {item.data.name}
                       </span>
                       {item.favorite && (
@@ -321,8 +334,38 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                           strokeWidth={1.5}
                         />
                       )}
+                      {item.data.login?.totpSecret && (
+                        <span
+                          title="2FA TOTP"
+                          className="inline-flex items-center gap-0.5 rounded-pill border border-accent/40 bg-accent/15 px-1.5 py-0 text-[10px] font-medium text-accent shrink-0"
+                        >
+                          <ShieldCheck className="h-2.5 w-2.5" strokeWidth={1.75} />
+                          2FA
+                        </span>
+                      )}
+                      {item.data.login?.password &&
+                        evaluatePasswordStrength(item.data.login.password).score <= 2 && (
+                          <span
+                            title={t("health.badgeWeak")}
+                            className="inline-flex items-center text-warning shrink-0"
+                          >
+                            <AlertTriangle className="h-3 w-3" strokeWidth={1.75} />
+                          </span>
+                        )}
+                      {item.data.login?.uris.some((u) => isInsecureUrl(u.uri)) && (
+                        <span
+                          title={t("health.insecureUrls")}
+                          className="inline-flex items-center text-danger shrink-0"
+                        >
+                          <Globe className="h-3 w-3" strokeWidth={1.75} />
+                        </span>
+                      )}
                     </div>
-                    <div className="truncate text-caption">
+                    <div
+                      className={`truncate text-caption transition-all ${
+                        privacyMode ? "blur-[5px] hover:blur-none select-none" : ""
+                      }`}
+                    >
                       {item.data.login?.username ||
                         item.data.card?.brand ||
                         item.data.identity?.email ||
@@ -828,38 +871,65 @@ const CipherEditorDialog: React.FC<{
                 })
               }
             />
-            <PasswordField
-              label={t("vault.password")}
-              value={draft.data.login?.password ?? ""}
-              showStrength
-              onGenerate={() => {
-                const pw = generatePassword({
-                  length: 20,
-                  uppercase: true,
-                  lowercase: true,
-                  digits: true,
-                  symbols: true,
-                });
-                updateData({
-                  login: {
-                    username: draft.data.login?.username ?? "",
-                    password: pw,
-                    totpSecret: draft.data.login?.totpSecret,
-                    uris: draft.data.login?.uris ?? [],
-                  },
-                });
-              }}
-              onChange={(e) =>
-                updateData({
-                  login: {
-                    username: draft.data.login?.username ?? "",
-                    password: e.target.value,
-                    totpSecret: draft.data.login?.totpSecret,
-                    uris: draft.data.login?.uris ?? [],
-                  },
-                })
-              }
-            />
+            <div className="flex flex-col gap-1.5">
+              <PasswordField
+                label={t("vault.password")}
+                value={draft.data.login?.password ?? ""}
+                showStrength
+                onGenerate={() => {
+                  const pw = generatePassword({
+                    length: 20,
+                    uppercase: true,
+                    lowercase: true,
+                    digits: true,
+                    symbols: true,
+                  });
+                  updateData({
+                    login: {
+                      username: draft.data.login?.username ?? "",
+                      password: pw,
+                      totpSecret: draft.data.login?.totpSecret,
+                      uris: draft.data.login?.uris ?? [],
+                    },
+                  });
+                }}
+                onChange={(e) =>
+                  updateData({
+                    login: {
+                      username: draft.data.login?.username ?? "",
+                      password: e.target.value,
+                      totpSecret: draft.data.login?.totpSecret,
+                      uris: draft.data.login?.uris ?? [],
+                    },
+                  })
+                }
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const phrase = generatePassphrase({
+                      words: 5,
+                      separator: "-",
+                      capitalize: true,
+                      includeNumber: true,
+                    });
+                    updateData({
+                      login: {
+                        username: draft.data.login?.username ?? "",
+                        password: phrase,
+                        totpSecret: draft.data.login?.totpSecret,
+                        uris: draft.data.login?.uris ?? [],
+                      },
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline cursor-pointer"
+                >
+                  <Sparkles className="h-3 w-3" strokeWidth={1.5} />
+                  {t("gen.modePassphrase")}
+                </button>
+              </div>
+            </div>
             <Input
               label={t("vault.website")}
               value={draft.data.login?.uris[0]?.uri ?? ""}
