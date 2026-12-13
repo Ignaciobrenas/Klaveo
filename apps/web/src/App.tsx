@@ -4,6 +4,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   ClipboardCheck,
+  Eye,
+  EyeOff,
+  Keyboard,
   KeyRound,
   Lock,
   PanelLeftClose,
@@ -29,6 +32,7 @@ import {
   Badge,
   type CommandAction,
   CommandPalette,
+  Dialog,
   KlaveoLogo,
   KlaveoMotionProvider,
   LocaleToggle,
@@ -48,6 +52,7 @@ import {
   SendsView,
   SettingsView,
 } from "./components/SecondaryViews.js";
+import { SendViewer } from "./components/SendViewer.js";
 import { VaultWorkspace } from "./components/VaultWorkspace.js";
 import {
   clearEncryptedCache,
@@ -98,6 +103,14 @@ function KlaveoWebAppInner() {
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [privacyMode, setPrivacyMode] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sendRoute, setSendRoute] = useState<{ id: string; key: string } | null>(() => {
+    if (typeof window === "undefined") return null;
+    const match = /^\/send\/([^/]+)$/.exec(window.location.pathname);
+    if (!match) return null;
+    return { id: match[1]!, key: window.location.hash.replace(/^#/, "") };
+  });
   const [autoLockMinutes, setAutoLockMinutes] = useState(15);
   const [syncingVault, setSyncingVault] = useState(false);
 
@@ -189,6 +202,16 @@ function KlaveoWebAppInner() {
           e.preventDefault();
           copySecret(t("vault.username"), current.data.login.username);
         }
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setPrivacyMode((v) => !v);
+      } else if (
+        e.key === "?" &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement)
+      ) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
         const current = ciphers.find((c) => c.id === selectedId);
         if (current?.data.login?.password) {
@@ -351,6 +374,23 @@ function KlaveoWebAppInner() {
     return [...base, ...itemActions];
   }, [ciphers, handleLock, t]);
 
+  if (sendRoute) {
+    return (
+      <SendViewer
+        sendId={sendRoute.id}
+        keyFragment={sendRoute.key}
+        locale={locale}
+        theme={theme}
+        onLocaleChange={setLocale}
+        onThemeChange={setTheme}
+        onBackToVault={() => {
+          window.history.replaceState(null, "", "/");
+          setSendRoute(null);
+        }}
+      />
+    );
+  }
+
   if (!unlocked) {
     const cached = loadEncryptedCache();
     return (
@@ -462,6 +502,40 @@ function KlaveoWebAppInner() {
             </div>
           )}
           <div className="flex flex-col gap-0.5">
+            <button
+              type="button"
+              onClick={() => setPrivacyMode((v) => !v)}
+              title={
+                locale === "en"
+                  ? "Privacy blur mode (Ctrl+Shift+B)"
+                  : "Modo privacidad (Ctrl+Shift+B)"
+              }
+              className={`flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] cursor-pointer ${
+                privacyMode
+                  ? "bg-accent/15 text-accent font-medium"
+                  : "text-muted hover:bg-raised hover:text-text"
+              }`}
+            >
+              {privacyMode ? (
+                <EyeOff className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              ) : (
+                <Eye className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              )}
+              {!sidebarCollapsed && (
+                <span>{locale === "en" ? "Privacy blur" : "Modo privacidad"}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              title={locale === "en" ? "Keyboard shortcuts (?)" : "Atajos de teclado (?)"}
+              className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-muted hover:bg-raised hover:text-text cursor-pointer"
+            >
+              <Keyboard className="h-4 w-4 shrink-0" strokeWidth={1.5} />
+              {!sidebarCollapsed && (
+                <span>{locale === "en" ? "Shortcuts" : "Atajos (?)"}</span>
+              )}
+            </button>
             {!engineRef.current.offlineMode && (
               <button
                 type="button"
@@ -525,6 +599,7 @@ function KlaveoWebAppInner() {
                 folders={folders}
                 ciphers={ciphers}
                 selectedId={selectedId}
+                privacyMode={privacyMode}
                 onSelectId={setSelectedId}
                 onCopySecret={copySecret}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
@@ -749,6 +824,56 @@ function KlaveoWebAppInner() {
         actions={paletteActions}
         placeholder={t("vault.palettePlaceholder")}
       />
+
+      <Dialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        title={locale === "en" ? "Keyboard shortcuts" : "Atajos de teclado"}
+        description={
+          locale === "en"
+            ? "Navigate and copy secrets without touching the mouse."
+            : "Navega y copia secretos sin soltar el teclado."
+        }
+      >
+        <div className="divide-y divide-border rounded-card border border-border bg-bg text-[13px]">
+          {[
+            {
+              keys: "Ctrl + K",
+              label: locale === "en" ? "Command palette" : "Paleta de comandos y búsqueda",
+            },
+            {
+              keys: "Ctrl + Shift + U",
+              label: t("vault.copyUsername"),
+            },
+            {
+              keys: "Ctrl + Shift + P",
+              label: t("vault.copyPassword"),
+            },
+            {
+              keys: "Ctrl + Shift + B",
+              label:
+                locale === "en"
+                  ? "Toggle privacy blur mode"
+                  : "Activar / desactivar modo privacidad",
+            },
+            {
+              keys: "Ctrl + L",
+              label: t("vault.lockNow"),
+            },
+            {
+              keys: "?",
+              label: locale === "en" ? "Show this dialog" : "Mostrar esta ayuda de atajos",
+            },
+          ].map((row) => (
+            <div key={row.keys} className="flex items-center justify-between px-3.5 py-2.5">
+              <span className="text-text">{row.label}</span>
+              <kbd className="rounded-control border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-accent text-secret">
+                {row.keys}
+              </kbd>
+            </div>
+          ))}
+        </div>
+      </Dialog>
     </div>
   );
 }
