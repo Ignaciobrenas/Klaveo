@@ -1,9 +1,13 @@
-// Popup estilo Bitwarden (380x600) sin gradientes: Boveda con detalle/edicion, Tarjetas, Generador con historial, 2FA QR y Ajustes
-import React, { useEffect, useMemo, useState } from "react";
+// Popup completo estilo Bitwarden (380x600 y popout adaptable):
+// Boveda CRUD 4 tipos (Acceso, Tarjeta, Identidad, Nota), Historial de contraseñas, Campos personalizados,
+// Desbloqueo PIN cifrado, Cuenta atras de portapapeles, 2FA con siguiente codigo, Generador persistente y Salud
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
+  Clock,
   Copy,
   CreditCard,
   ExternalLink,
@@ -11,6 +15,7 @@ import {
   EyeOff,
   FileText,
   History,
+  IdCard,
   KeyRound,
   Lock,
   LogOut,
@@ -34,7 +39,12 @@ import {
   generatePassword,
   generateTotpWithNext,
 } from "@klaveo/crypto";
-import { translate } from "@klaveo/shared";
+import {
+  type ExtensionSettings,
+  isInsecureUrl,
+  migrateExtensionSettings,
+  translate,
+} from "@klaveo/shared";
 import {
   Banner,
   BitwardenCipherAvatar,
@@ -54,16 +64,18 @@ import {
 import {
   type AuthActionResponse,
   type CaptureQrResponse,
+  type CustomFieldInput,
   type ExtensionCipherEntry,
   type ExtensionMessage,
   type ExtensionStatusResponse,
+  type FillActionResponse,
   LOCAL_STORAGE_KEYS,
 } from "../../lib/messages";
 import "../style.css";
 
 type PopupTab = "vault" | "totp" | "generator" | "settings";
 type AuthView = "login" | "register" | "unlock";
-type TypeFilter = "all" | "login" | "card" | "note";
+type TypeFilter = "all" | "login" | "card" | "identity" | "note";
 
 interface TotpState {
   code: string;
@@ -77,6 +89,24 @@ interface GeneratorHistoryItem {
   createdAt: string;
 }
 
+function deriveWebVaultUrl(apiUrl: string): string {
+  try {
+    const u = new URL(apiUrl);
+    if ((u.hostname === "localhost" || u.hostname === "127.0.0.1") && u.port === "3000") {
+      return `${u.protocol}//${u.hostname}:5173`;
+    }
+    return apiUrl.replace(/\/\/api\./, "//");
+  } catch {
+    return "http://localhost:5173";
+  }
+}
+
+function maskCardNumber(num: string): string {
+  const clean = num.replace(/\s+/g, "");
+  if (clean.length <= 4) return "••••";
+  return `•••• •••• •••• ${clean.slice(-4)}`;
+}
+
 function PopupApp() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
@@ -84,13 +114,18 @@ function PopupApp() {
     translate(locale, key, params);
   const isEn = locale === "en";
 
+  const [settings, setSettings] = useState<ExtensionSettings>(() => migrateExtensionSettings({}));
   const [unlocked, setUnlocked] = useState(false);
   const [hasAccount, setHasAccount] = useState(false);
+  const [hasPin, setHasPin] = useState(false);
+  const [usePinMode, setUsePinMode] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [authView, setAuthView] = useState<AuthView>("login");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [masterPassword, setMasterPassword] = useState("");
+  const [pinInput, setPinInput] = useState("");
   const [twoFactorCode, setTwoFactorCode] = useState("");
   const [requires2fa, setRequires2fa] = useState(false);
   const [serverUrl, setServerUrl] = useState("http://localhost:3000");
@@ -105,30 +140,53 @@ function PopupApp() {
   const [allItems, setAllItems] = useState<ExtensionCipherEntry[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [editingItem, setEditingItem] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showPassHistory, setShowPassHistory] = useState(false);
   const [revealPass, setRevealPass] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [revealCard, setRevealCard] = useState(false);
+  const [revealedCustomIdx, setRevealedCustomIdx] = useState<Record<number, boolean>>({});
+  const [feedback, setFeedback] = useState<{ text: string; variant: "info" | "danger" } | null>(null);
+  const [clipboardRemaining, setClipboardRemaining] = useState<number>(0);
   const [capturingQr, setCapturingQr] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  // Alta / Edicion rapida (acceso, tarjeta o nota)
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  // Alta / Edicion rapida (Acceso, Tarjeta, Identidad o Nota)
   const [addingQuick, setAddingQuick] = useState(false);
-  const [quickType, setQuickType] = useState<"login" | "card" | "note">("login");
+  const [quickType, setQuickType] = useState<ExtensionCipherEntry["type"]>("login");
   const [quickName, setQuickName] = useState("");
   const [quickUser, setQuickUser] = useState("");
   const [quickPass, setQuickPass] = useState("");
-  const [quickUrl, setQuickUrl] = useState("");
+  const [quickUris, setQuickUris] = useState<string[]>([""]);
   const [quickTotp, setQuickTotp] = useState("");
   const [quickNotes, setQuickNotes] = useState("");
+  const [quickCustomFields, setQuickCustomFields] = useState<CustomFieldInput[]>([]);
   const [quickCardHolder, setQuickCardHolder] = useState("");
   const [quickCardNumber, setQuickCardNumber] = useState("");
+  const [quickCardBrand, setQuickCardBrand] = useState("");
   const [quickCardMonth, setQuickCardMonth] = useState("01");
   const [quickCardYear, setQuickCardYear] = useState("2028");
   const [quickCardCvv, setQuickCardCvv] = useState("");
+  const [quickIdFirst, setQuickIdFirst] = useState("");
+  const [quickIdLast, setQuickIdLast] = useState("");
+  const [quickIdEmail, setQuickIdEmail] = useState("");
+  const [quickIdPhone, setQuickIdPhone] = useState("");
+  const [quickIdCompany, setQuickIdCompany] = useState("");
+  const [quickIdAddress, setQuickIdAddress] = useState("");
+  const [quickIdCity, setQuickIdCity] = useState("");
+  const [quickIdPostal, setQuickIdPostal] = useState("");
+  const [quickIdCountry, setQuickIdCountry] = useState("");
+  const [quickIdTaxId, setQuickIdTaxId] = useState("");
 
   // Generador estilo Bitwarden con opciones completas e historial persistente
   const [genMode, setGenMode] = useState<"password" | "passphrase">("password");
   const [genLength, setGenLength] = useState(20);
   const [genWords, setGenWords] = useState(5);
+  const [genSeparator, setGenSeparator] = useState("-");
+  const [genCapitalize, setGenCapitalize] = useState(true);
+  const [genIncludeNumber, setGenIncludeNumber] = useState(true);
   const [genUpper, setGenUpper] = useState(true);
   const [genLower, setGenLower] = useState(true);
   const [genDigits, setGenDigits] = useState(true);
@@ -141,9 +199,27 @@ function PopupApp() {
   );
   const [totpMap, setTotpMap] = useState<Record<string, TotpState>>({});
 
+  const persistSettingsPatch = async (patch: Partial<ExtensionSettings>) => {
+    const next = migrateExtensionSettings({ ...settings, ...patch });
+    setSettings(next);
+    if (patch.theme) setTheme(next.theme);
+    if (patch.locale) setLocale(next.locale);
+    try {
+      await browser.runtime.sendMessage({
+        type: "UPDATE_SETTINGS",
+        settings: next,
+      } satisfies ExtensionMessage);
+    } catch {
+      // Ignorar si SW no responde
+    }
+  };
+
   const pushGenHistory = (value: string) => {
     setGenHistory((prev) => {
-      const next = [{ value, createdAt: new Date().toISOString() }, ...prev.filter((x) => x.value !== value)].slice(0, 10);
+      const next = [
+        { value, createdAt: new Date().toISOString() },
+        ...prev.filter((x) => x.value !== value),
+      ].slice(0, 15);
       void browser.storage.local.set({ [LOCAL_STORAGE_KEYS.GENERATOR_HISTORY]: next }).catch(() => undefined);
       return next;
     });
@@ -153,15 +229,22 @@ function PopupApp() {
     mode?: "password" | "passphrase";
     len?: number;
     words?: number;
+    separator?: string;
+    capitalize?: boolean;
+    includeNumber?: boolean;
     upper?: boolean;
     lower?: boolean;
     digits?: boolean;
     symbols?: boolean;
     noAmbiguous?: boolean;
+    persist?: boolean;
   }) => {
     const mode = opts?.mode ?? genMode;
     const len = opts?.len ?? genLength;
     const words = opts?.words ?? genWords;
+    const separator = opts?.separator ?? genSeparator;
+    const capitalize = opts?.capitalize ?? genCapitalize;
+    const includeNumber = opts?.includeNumber ?? genIncludeNumber;
     const upper = opts?.upper ?? genUpper;
     const lower = opts?.lower ?? genLower;
     const digits = opts?.digits ?? genDigits;
@@ -171,7 +254,7 @@ function PopupApp() {
 
     const next =
       mode === "passphrase"
-        ? generatePassphrase({ words, separator: "-", capitalize: true, includeNumber: true })
+        ? generatePassphrase({ words, separator, capitalize, includeNumber })
         : generatePassword({
             length: len,
             uppercase: upper,
@@ -182,24 +265,111 @@ function PopupApp() {
           });
     setGeneratedPw(next);
     pushGenHistory(next);
+
+    if (opts?.persist) {
+      void persistSettingsPatch({
+        generator: {
+          ...settings.generator,
+          mode,
+          length: len,
+          words,
+          separator,
+          capitalize,
+          includeNumber,
+          uppercase: upper,
+          lowercase: safeLower,
+          digits,
+          symbols,
+          excludeAmbiguous: noAmbiguous,
+        },
+      });
+    }
   };
 
+  const notify = (text: string, variant: "info" | "danger" = "info") => {
+    setFeedback({ text, variant });
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => setFeedback(null), 3000);
+  };
+
+  const clearClipboardNow = async () => {
+    setClipboardRemaining(0);
+    try {
+      await navigator.clipboard.writeText("");
+      notify(t("vault.clipboardCleared"));
+    } catch {
+      // Ignorar si no tiene foco
+    }
+  };
+
+  const copyText = (label: string, value: string) => {
+    if (!value) return;
+    void navigator.clipboard.writeText(value).catch(() => undefined);
+    const secs = settings.clipboardClearSeconds;
+    if (secs > 0) {
+      setClipboardRemaining(secs);
+      notify(t("vault.copiedClipboard", { label, seconds: secs }));
+    } else {
+      notify(`${label}: ${t("common.copied")}`);
+    }
+  };
+
+  useEffect(() => {
+    if (clipboardRemaining <= 0) return;
+    const timer = window.setInterval(() => {
+      setClipboardRemaining((prev) => {
+        if (prev <= 1) {
+          void navigator.clipboard.writeText("").catch(() => undefined);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [clipboardRemaining > 0]);
+
   const loadVaultState = async () => {
-    const status = (await browser.runtime.sendMessage({
-      type: "GET_STATUS",
-    } satisfies ExtensionMessage)) as ExtensionStatusResponse;
+    const [status, loadedSettings] = (await Promise.all([
+      browser.runtime.sendMessage({ type: "GET_STATUS" } satisfies ExtensionMessage),
+      browser.runtime.sendMessage({ type: "GET_SETTINGS" } satisfies ExtensionMessage),
+    ])) as [ExtensionStatusResponse, ExtensionSettings];
+
+    const migrated = migrateExtensionSettings(loadedSettings);
+    setSettings(migrated);
+    setTheme(migrated.theme);
+    setLocale(migrated.locale);
+    setGenMode(migrated.generator.mode);
+    setGenLength(migrated.generator.length);
+    setGenWords(migrated.generator.words);
+    setGenSeparator(migrated.generator.separator);
+    setGenCapitalize(migrated.generator.capitalize);
+    setGenIncludeNumber(migrated.generator.includeNumber);
+    setGenUpper(migrated.generator.uppercase);
+    setGenLower(migrated.generator.lowercase);
+    setGenDigits(migrated.generator.digits);
+    setGenSymbols(migrated.generator.symbols);
+    setGenNoAmbiguous(migrated.generator.excludeAmbiguous);
+
     setUnlocked(status.unlocked);
     setHasAccount(status.hasAccount);
+    setHasPin(Boolean(status.hasPin));
+    setUsePinMode(Boolean(status.hasPin && status.hasAccount));
     setConnected(status.connected);
-    setServerUrl(status.serverUrl || "http://localhost:3000");
+    setPendingSyncCount(status.pendingSyncCount ?? 0);
+    setServerUrl(status.serverUrl || migrated.serverUrl || "http://localhost:3000");
     if (status.email) {
       setEmail(status.email);
     }
+
     if (!status.unlocked) {
       setAuthView(status.hasAccount ? "unlock" : "login");
     } else {
-      const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
-      const url = activeTab?.url ?? "";
+      const tabRes = (await browser.runtime.sendMessage({
+        type: "GET_ACTIVE_WEB_TAB",
+      } satisfies ExtensionMessage)) as { url?: string } | undefined;
+      const url = tabRes?.url ?? "";
       setActiveUrl(url);
       const res = (await browser.runtime.sendMessage({
         type: "GET_MATCHES_FOR_URL",
@@ -214,15 +384,52 @@ function PopupApp() {
   };
 
   useEffect(() => {
-    void loadVaultState();
-    void browser.storage.local
-      .get(LOCAL_STORAGE_KEYS.GENERATOR_HISTORY)
-      .then((res) => {
+    void (async () => {
+      await loadVaultState();
+      try {
+        const res = await browser.storage.local.get(LOCAL_STORAGE_KEYS.GENERATOR_HISTORY);
         const list = res[LOCAL_STORAGE_KEYS.GENERATOR_HISTORY] as GeneratorHistoryItem[] | undefined;
         if (Array.isArray(list)) setGenHistory(list);
-      })
-      .catch(() => undefined);
+      } catch {
+        // Ignorar
+      }
+    })();
   }, []);
+
+  // Atajos de teclado dentro del popup (Ctrl+K o / para buscar, Escape para volver)
+  useEffect(() => {
+    if (!unlocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const isTyping = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSelectedItemId(null);
+        setEditingItem(false);
+        setAddingQuick(false);
+        setTab("vault");
+        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+      } else if (e.key === "/" && !isTyping && !selectedItemId && !addingQuick) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape") {
+        if (confirmDelete) {
+          setConfirmDelete(false);
+        } else if (editingItem) {
+          setEditingItem(false);
+        } else if (addingQuick) {
+          setAddingQuick(false);
+        } else if (selectedItemId) {
+          setSelectedItemId(null);
+          setRevealPass(false);
+          setRevealCard(false);
+          setShowPassHistory(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [unlocked, confirmDelete, editingItem, addingQuick, selectedItemId]);
 
   useEffect(() => {
     if (!unlocked) return;
@@ -254,28 +461,44 @@ function PopupApp() {
     };
   }, [unlocked, allItems]);
 
-  const notify = (msg: string) => {
-    setFeedback(msg);
-    window.setTimeout(() => setFeedback(null), 2600);
-  };
-
-  const copyText = (label: string, value: string) => {
-    if (!value) return;
-    void navigator.clipboard.writeText(value);
-    notify(t("vault.copiedClipboard", { label, seconds: 30 }));
-  };
-
   const openPopout = () => {
-    const popupUrl = browser.runtime.getURL("/popup.html");
+    const popupUrl = `${browser.runtime.getURL("/popup.html")}?popout=1`;
     void browser.windows?.create?.({
       url: popupUrl,
       type: "popup",
-      width: 400,
-      height: 640,
+      width: 416,
+      height: 660,
     });
   };
 
+  const resetFormFields = () => {
+    setQuickName("");
+    setQuickUser("");
+    setQuickPass("");
+    setQuickUris([""]);
+    setQuickTotp("");
+    setQuickNotes("");
+    setQuickCustomFields([]);
+    setQuickCardHolder("");
+    setQuickCardNumber("");
+    setQuickCardBrand("");
+    setQuickCardMonth("01");
+    setQuickCardYear("2028");
+    setQuickCardCvv("");
+    setQuickIdFirst("");
+    setQuickIdLast("");
+    setQuickIdEmail("");
+    setQuickIdPhone("");
+    setQuickIdCompany("");
+    setQuickIdAddress("");
+    setQuickIdCity("");
+    setQuickIdPostal("");
+    setQuickIdCountry("");
+    setQuickIdTaxId("");
+  };
+
   const openQuickAdd = () => {
+    resetFormFields();
     let defaultHost = "";
     try {
       if (activeUrl.startsWith("http")) {
@@ -286,53 +509,110 @@ function PopupApp() {
     }
     setSelectedItemId(null);
     setEditingItem(false);
+    setConfirmDelete(false);
     setQuickType("login");
     setQuickName(defaultHost);
-    setQuickUrl(activeUrl.startsWith("http") ? activeUrl : "");
+    setQuickUris([activeUrl.startsWith("http") ? activeUrl : ""]);
     setQuickUser(email);
     setQuickPass(
-      generatePassword({ length: 20, uppercase: true, lowercase: true, digits: true, symbols: true }),
+      generatePassword({
+        length: settings.generator.length,
+        uppercase: settings.generator.uppercase,
+        lowercase: settings.generator.lowercase,
+        digits: settings.generator.digits,
+        symbols: settings.generator.symbols,
+        excludeAmbiguous: settings.generator.excludeAmbiguous,
+      }),
     );
-    setQuickTotp("");
-    setQuickNotes("");
-    setQuickCardHolder("");
-    setQuickCardNumber("");
-    setQuickCardMonth("01");
-    setQuickCardYear("2028");
-    setQuickCardCvv("");
+    setQuickIdEmail(email);
     setAddingQuick(true);
   };
 
   const openEditSelected = (item: ExtensionCipherEntry) => {
+    resetFormFields();
+    setQuickType(item.type);
     setQuickName(item.data.name);
-    setQuickUser(item.data.login?.username ?? "");
-    setQuickPass(item.data.login?.password ?? "");
-    setQuickUrl(item.data.login?.uris[0]?.uri ?? "");
-    setQuickTotp(item.data.login?.totpSecret ?? "");
     setQuickNotes(item.data.notes ?? "");
+    setQuickCustomFields(
+      (item.data.customFields ?? []).map((f) => ({
+        name: f.name,
+        value: f.value,
+        type: f.type,
+      })),
+    );
+    if (item.data.login) {
+      setQuickUser(item.data.login.username ?? "");
+      setQuickPass(item.data.login.password ?? "");
+      setQuickUris(
+        item.data.login.uris.length > 0 ? item.data.login.uris.map((u) => u.uri) : [""],
+      );
+      setQuickTotp(item.data.login.totpSecret ?? "");
+    }
+    if (item.data.card) {
+      setQuickCardHolder(item.data.card.cardholderName ?? "");
+      setQuickCardNumber(item.data.card.number ?? "");
+      setQuickCardBrand(item.data.card.brand ?? "");
+      setQuickCardMonth(item.data.card.expMonth ?? "01");
+      setQuickCardYear(item.data.card.expYear ?? "2028");
+      setQuickCardCvv(item.data.card.code ?? "");
+    }
+    if (item.data.identity) {
+      setQuickIdFirst(item.data.identity.firstName ?? "");
+      setQuickIdLast(item.data.identity.lastName ?? "");
+      setQuickIdEmail(item.data.identity.email ?? "");
+      setQuickIdPhone(item.data.identity.phone ?? "");
+      setQuickIdCompany(item.data.identity.company ?? "");
+      setQuickIdAddress(item.data.identity.address1 ?? "");
+      setQuickIdCity(item.data.identity.city ?? "");
+      setQuickIdPostal(item.data.identity.postalCode ?? "");
+      setQuickIdCountry(item.data.identity.country ?? "");
+      setQuickIdTaxId(item.data.identity.taxId ?? "");
+    }
+    setConfirmDelete(false);
     setEditingItem(true);
   };
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickName.trim()) return;
+    const cleanUris = quickUris
+      .map((u) => u.trim())
+      .filter(Boolean)
+      .map((uri) => ({ uri, match: "domain" as const }));
     const res = (await browser.runtime.sendMessage({
       type: "CREATE_ENTRY",
       entryType: quickType,
       name: quickName.trim(),
       username: quickUser.trim(),
       password: quickPass,
-      url: quickUrl.trim() || undefined,
+      uris: cleanUris,
       totpSecret: quickTotp.trim() || undefined,
       notes: quickNotes.trim(),
+      customFields: quickCustomFields.filter((f) => f.name.trim().length > 0),
       card:
         quickType === "card"
           ? {
               cardholderName: quickCardHolder.trim(),
               number: quickCardNumber.trim(),
+              brand: quickCardBrand.trim() || undefined,
               expMonth: quickCardMonth.trim(),
               expYear: quickCardYear.trim(),
               code: quickCardCvv.trim(),
+            }
+          : undefined,
+      identity:
+        quickType === "identity"
+          ? {
+              firstName: quickIdFirst.trim(),
+              lastName: quickIdLast.trim(),
+              email: quickIdEmail.trim(),
+              phone: quickIdPhone.trim(),
+              company: quickIdCompany.trim(),
+              address1: quickIdAddress.trim(),
+              city: quickIdCity.trim(),
+              postalCode: quickIdPostal.trim(),
+              country: quickIdCountry.trim(),
+              taxId: quickIdTaxId.trim(),
             }
           : undefined,
     } satisfies ExtensionMessage)) as { ok: boolean };
@@ -346,15 +626,46 @@ function PopupApp() {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItemId || !quickName.trim()) return;
+    const cleanUris = quickUris
+      .map((u) => u.trim())
+      .filter(Boolean)
+      .map((uri) => ({ uri, match: "domain" as const }));
     const res = (await browser.runtime.sendMessage({
       type: "UPDATE_ENTRY",
       entryId: selectedItemId,
       name: quickName.trim(),
       username: quickUser.trim(),
       password: quickPass,
-      url: quickUrl.trim(),
-      totpSecret: quickTotp.trim(),
+      uris: quickType === "login" ? cleanUris : undefined,
+      totpSecret: quickType === "login" ? quickTotp.trim() : undefined,
       notes: quickNotes,
+      customFields: quickCustomFields.filter((f) => f.name.trim().length > 0),
+      card:
+        quickType === "card"
+          ? {
+              cardholderName: quickCardHolder.trim(),
+              number: quickCardNumber.trim(),
+              brand: quickCardBrand.trim() || undefined,
+              expMonth: quickCardMonth.trim(),
+              expYear: quickCardYear.trim(),
+              code: quickCardCvv.trim(),
+            }
+          : undefined,
+      identity:
+        quickType === "identity"
+          ? {
+              firstName: quickIdFirst.trim(),
+              lastName: quickIdLast.trim(),
+              email: quickIdEmail.trim(),
+              phone: quickIdPhone.trim(),
+              company: quickIdCompany.trim(),
+              address1: quickIdAddress.trim(),
+              city: quickIdCity.trim(),
+              postalCode: quickIdPostal.trim(),
+              country: quickIdCountry.trim(),
+              taxId: quickIdTaxId.trim(),
+            }
+          : undefined,
     } satisfies ExtensionMessage)) as { ok: boolean };
     if (res.ok) {
       setEditingItem(false);
@@ -373,6 +684,32 @@ function PopupApp() {
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authView === "unlock" && usePinMode) {
+      if (!pinInput.trim()) return;
+      setAuthLoading(true);
+      setAuthError(null);
+      try {
+        const res = (await browser.runtime.sendMessage({
+          type: "UNLOCK_WITH_PIN",
+          pin: pinInput.trim(),
+        } satisfies ExtensionMessage)) as AuthActionResponse;
+        if (!res.ok) {
+          if (res.pinWiped) {
+            setHasPin(false);
+            setUsePinMode(false);
+          }
+          setAuthError(res.error || (isEn ? "Invalid PIN." : "PIN incorrecto."));
+          setPinInput("");
+          return;
+        }
+        setPinInput("");
+        await loadVaultState();
+      } finally {
+        setAuthLoading(false);
+      }
+      return;
+    }
+
     if (!email.trim() || !masterPassword.trim()) return;
     setAuthLoading(true);
     setAuthError(null);
@@ -414,8 +751,11 @@ function PopupApp() {
     await browser.runtime.sendMessage({ type: "SIGN_OUT" } satisfies ExtensionMessage);
     setUnlocked(false);
     setHasAccount(false);
+    setHasPin(false);
+    setUsePinMode(false);
     setEmail("");
     setMasterPassword("");
+    setPinInput("");
     setAllItems([]);
     setMatches([]);
     setSelectedItemId(null);
@@ -432,7 +772,7 @@ function PopupApp() {
         await loadVaultState();
         notify(isEn ? "Vault synced." : "Bóveda sincronizada.");
       } else {
-        notify(isEn ? "Offline encrypted mode." : "Modo local cifrado.");
+        notify(isEn ? "Offline encrypted mode." : "Modo local cifrado.", "danger");
       }
     } finally {
       setSyncing(false);
@@ -440,23 +780,37 @@ function PopupApp() {
   };
 
   const handleFill = async (entryId: string) => {
-    await browser.runtime.sendMessage({
+    const res = (await browser.runtime.sendMessage({
       type: "FILL_ACTIVE_TAB",
       entryId,
-    } satisfies ExtensionMessage);
-    notify(t("ext.filledToast"));
+    } satisfies ExtensionMessage)) as FillActionResponse;
+    if (res.ok && res.filled) {
+      notify(t("ext.filledToast"));
+    } else {
+      notify(
+        res.error ||
+          (isEn
+            ? "No fillable fields detected on this tab."
+            : "No se detectaron campos rellenables en esta pestaña."),
+        "danger",
+      );
+    }
   };
 
   const handleFillTotp = async (entryId: string) => {
     const res = (await browser.runtime.sendMessage({
       type: "FILL_ACTIVE_TAB_TOTP",
       entryId,
-    } satisfies ExtensionMessage)) as { ok: boolean; filled: boolean; code?: string };
+    } satisfies ExtensionMessage)) as FillActionResponse;
     if (res.code && !res.filled) {
-      void navigator.clipboard.writeText(res.code);
-      notify(t("vault.copiedClipboard", { label: "2FA", seconds: 30 }));
-    } else if (res.ok) {
+      copyText("2FA", res.code);
+    } else if (res.ok && res.filled) {
       notify(t("ext.filledToast"));
+    } else {
+      notify(
+        res.error || (isEn ? "Could not fill 2FA code." : "No se pudo rellenar el código 2FA."),
+        "danger",
+      );
     }
   };
 
@@ -470,12 +824,24 @@ function PopupApp() {
         await loadVaultState();
         notify(t("auth2fa.captureSuccess"));
       } else {
-        notify(t("auth2fa.captureNotFound"));
+        notify(t("auth2fa.captureNotFound"), "danger");
       }
     } finally {
       setCapturingQr(false);
     }
   };
+
+  // Calculo de contraseñas reutilizadas para insignias de salud en tiempo real
+  const passwordCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of allItems) {
+      const pw = item.data.login?.password;
+      if (pw) {
+        counts.set(pw, (counts.get(pw) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [allItems]);
 
   const filteredAll = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -486,6 +852,10 @@ function PopupApp() {
         i.data.name.toLowerCase().includes(q) ||
         (i.data.login?.username.toLowerCase().includes(q) ?? false) ||
         (i.data.login?.uris.some((u) => u.uri.toLowerCase().includes(q)) ?? false) ||
+        (i.data.identity?.email.toLowerCase().includes(q) ?? false) ||
+        (i.data.identity?.firstName.toLowerCase().includes(q) ?? false) ||
+        (i.data.identity?.lastName.toLowerCase().includes(q) ?? false) ||
+        (i.data.card?.cardholderName.toLowerCase().includes(q) ?? false) ||
         i.data.notes.toLowerCase().includes(q)
       );
     });
@@ -501,8 +871,292 @@ function PopupApp() {
     [allItems, selectedItemId],
   );
 
+  const selectedHealthWarnings = useMemo(() => {
+    if (!selectedItem?.data.login) return [];
+    const warnings: string[] = [];
+    const pw = selectedItem.data.login.password;
+    if (pw) {
+      if (evaluatePasswordStrength(pw).score <= 1) {
+        warnings.push(t("health.badgeWeak"));
+      }
+      if ((passwordCounts.get(pw) ?? 0) > 1) {
+        warnings.push(t("health.badgeReused"));
+      }
+    }
+    if (selectedItem.data.login.uris.some((u) => isInsecureUrl(u.uri))) {
+      warnings.push("HTTP");
+    }
+    return warnings;
+  }, [selectedItem, passwordCounts, locale]);
+
+  const renderEntryFormFields = () => (
+    <>
+      <Input
+        compact
+        label={t("vault.name")}
+        value={quickName}
+        onChange={(e) => setQuickName(e.target.value)}
+        required
+      />
+      {quickType === "login" && (
+        <>
+          <Input
+            compact
+            label={t("vault.username")}
+            value={quickUser}
+            onChange={(e) => setQuickUser(e.target.value)}
+          />
+          <PasswordField
+            label={t("vault.password")}
+            value={quickPass}
+            showStrength
+            onChange={(e) => setQuickPass(e.target.value)}
+            onGenerate={() =>
+              setQuickPass(
+                generatePassword({
+                  length: settings.generator.length,
+                  uppercase: settings.generator.uppercase,
+                  lowercase: settings.generator.lowercase,
+                  digits: settings.generator.digits,
+                  symbols: settings.generator.symbols,
+                  excludeAmbiguous: settings.generator.excludeAmbiguous,
+                }),
+              )
+            }
+          />
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] font-medium text-text">{t("vault.websites")}</span>
+              <button
+                type="button"
+                onClick={() => setQuickUris((prev) => [...prev, ""])}
+                className="text-[11px] font-medium text-accent hover:underline cursor-pointer"
+              >
+                + URL
+              </button>
+            </div>
+            {quickUris.map((uri, idx) => (
+              <div key={idx} className="flex items-center gap-1.5">
+                <input
+                  value={uri}
+                  onChange={(e) => {
+                    const next = [...quickUris];
+                    next[idx] = e.target.value;
+                    setQuickUris(next);
+                  }}
+                  placeholder="https://..."
+                  className="h-8 flex-1 rounded-control border border-border bg-bg px-2.5 text-[12.5px] text-text placeholder:text-muted focus:border-accent focus:outline-none"
+                />
+                {quickUris.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setQuickUris((prev) => prev.filter((_, i) => i !== idx))}
+                    className="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-danger cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <Input
+            compact
+            label="2FA TOTP (Base32 / otpauth://)"
+            value={quickTotp}
+            onChange={(e) => setQuickTotp(e.target.value)}
+            placeholder="JBSWY3DPEHPK3PXP"
+          />
+        </>
+      )}
+
+      {quickType === "card" && (
+        <>
+          <Input
+            compact
+            label={isEn ? "Cardholder name" : "Titular"}
+            value={quickCardHolder}
+            onChange={(e) => setQuickCardHolder(e.target.value)}
+          />
+          <Input
+            compact
+            label={isEn ? "Number" : "Número de tarjeta"}
+            value={quickCardNumber}
+            onChange={(e) => setQuickCardNumber(e.target.value)}
+          />
+          <div className="grid grid-cols-3 gap-2">
+            <Input
+              compact
+              label={isEn ? "Month" : "Mes"}
+              value={quickCardMonth}
+              onChange={(e) => setQuickCardMonth(e.target.value)}
+            />
+            <Input
+              compact
+              label={isEn ? "Year" : "Año"}
+              value={quickCardYear}
+              onChange={(e) => setQuickCardYear(e.target.value)}
+            />
+            <Input
+              compact
+              label="CVV"
+              value={quickCardCvv}
+              onChange={(e) => setQuickCardCvv(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+
+      {quickType === "identity" && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              compact
+              label={t("vault.firstName")}
+              value={quickIdFirst}
+              onChange={(e) => setQuickIdFirst(e.target.value)}
+            />
+            <Input
+              compact
+              label={t("vault.lastName")}
+              value={quickIdLast}
+              onChange={(e) => setQuickIdLast(e.target.value)}
+            />
+          </div>
+          <Input
+            compact
+            label={t("auth.email")}
+            type="email"
+            value={quickIdEmail}
+            onChange={(e) => setQuickIdEmail(e.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              compact
+              label={t("vault.phone")}
+              value={quickIdPhone}
+              onChange={(e) => setQuickIdPhone(e.target.value)}
+            />
+            <Input
+              compact
+              label={t("vault.company")}
+              value={quickIdCompany}
+              onChange={(e) => setQuickIdCompany(e.target.value)}
+            />
+          </div>
+          <Input
+            compact
+            label={isEn ? "Address" : "Dirección"}
+            value={quickIdAddress}
+            onChange={(e) => setQuickIdAddress(e.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              compact
+              label={isEn ? "City" : "Ciudad"}
+              value={quickIdCity}
+              onChange={(e) => setQuickIdCity(e.target.value)}
+            />
+            <Input
+              compact
+              label={isEn ? "Postal code" : "Código postal"}
+              value={quickIdPostal}
+              onChange={(e) => setQuickIdPostal(e.target.value)}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Input
+              compact
+              label={isEn ? "Country" : "País"}
+              value={quickIdCountry}
+              onChange={(e) => setQuickIdCountry(e.target.value)}
+            />
+            <Input
+              compact
+              label={isEn ? "Tax ID / NIF" : "NIF / CIF"}
+              value={quickIdTaxId}
+              onChange={(e) => setQuickIdTaxId(e.target.value)}
+            />
+          </div>
+        </>
+      )}
+
+      {/* Campos personalizados */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[12px] font-medium text-text">{t("vault.customFields")}</span>
+          <button
+            type="button"
+            onClick={() =>
+              setQuickCustomFields((prev) => [...prev, { name: "", value: "", type: "text" }])
+            }
+            className="text-[11px] font-medium text-accent hover:underline cursor-pointer"
+          >
+            + {isEn ? "Field" : "Campo"}
+          </button>
+        </div>
+        {quickCustomFields.map((field, idx) => (
+          <div key={idx} className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-center">
+            <input
+              value={field.name}
+              onChange={(e) => {
+                const next = [...quickCustomFields];
+                next[idx] = { ...field, name: e.target.value };
+                setQuickCustomFields(next);
+              }}
+              placeholder={isEn ? "Name" : "Nombre"}
+              className="h-8 rounded-control border border-border bg-bg px-2 text-[12px] text-text"
+            />
+            <input
+              type={field.type === "hidden" ? "password" : "text"}
+              value={field.value}
+              onChange={(e) => {
+                const next = [...quickCustomFields];
+                next[idx] = { ...field, value: e.target.value };
+                setQuickCustomFields(next);
+              }}
+              placeholder={isEn ? "Value" : "Valor"}
+              className="h-8 rounded-control border border-border bg-bg px-2 text-[12px] text-text"
+            />
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title={field.type === "hidden" ? "Texto visible" : "Oculto"}
+                onClick={() => {
+                  const next = [...quickCustomFields];
+                  next[idx] = { ...field, type: field.type === "hidden" ? "text" : "hidden" };
+                  setQuickCustomFields(next);
+                }}
+                className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised cursor-pointer"
+              >
+                {field.type === "hidden" ? (
+                  <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickCustomFields((prev) => prev.filter((_, i) => i !== idx))}
+                className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:text-danger cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <Textarea
+        label={t("vault.notes")}
+        value={quickNotes}
+        onChange={(e) => setQuickNotes(e.target.value)}
+        className="min-h-[56px]"
+      />
+    </>
+  );
+
   // =========================================================================
-  // PANTALLA DE ACCESO / DESBLOQUEO (Estilo plano Bitwarden)
+  // PANTALLA DE ACCESO / DESBLOQUEO (Estilo plano Bitwarden + soporte PIN)
   // =========================================================================
   if (!unlocked) {
     return (
@@ -514,8 +1168,16 @@ function PopupApp() {
             wordmarkClassName="text-[#FFFFFF] font-semibold tracking-tight text-[15px]"
           />
           <div className="flex items-center gap-1">
-            <LocaleToggle locale={locale} onChange={setLocale} />
-            <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
+            <LocaleToggle
+              locale={locale}
+              onChange={(l) => void persistSettingsPatch({ locale: l })}
+            />
+            <ThemeToggle
+              theme={theme}
+              onChange={(th) => void persistSettingsPatch({ theme: th })}
+              locale={locale}
+              compact
+            />
           </div>
         </header>
 
@@ -559,13 +1221,26 @@ function PopupApp() {
                 />
               )}
 
-              <PasswordField
-                label={t("auth.masterPassword")}
-                value={masterPassword}
-                onChange={(e) => setMasterPassword(e.target.value)}
-                autoComplete={authView === "register" ? "new-password" : "current-password"}
-                required
-              />
+              {authView === "unlock" && usePinMode && hasPin ? (
+                <PasswordField
+                  label={isEn ? "Unlock PIN" : "PIN de desbloqueo"}
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  autoComplete="off"
+                  autoFocus
+                  required
+                />
+              ) : (
+                <PasswordField
+                  label={t("auth.masterPassword")}
+                  value={masterPassword}
+                  onChange={(e) => setMasterPassword(e.target.value)}
+                  autoComplete={authView === "register" ? "new-password" : "current-password"}
+                  autoFocus={authView === "unlock"}
+                  showStrength={authView === "register"}
+                  required
+                />
+              )}
 
               {requires2fa && (
                 <Input
@@ -595,6 +1270,27 @@ function PopupApp() {
                     : t("auth.signIn")}
               </Button>
             </form>
+
+            {authView === "unlock" && hasPin && (
+              <div className="mt-2.5 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setUsePinMode((v) => !v);
+                  }}
+                  className="text-[12px] text-accent hover:underline cursor-pointer"
+                >
+                  {usePinMode
+                    ? isEn
+                      ? "Unlock with master password instead"
+                      : "Desbloquear con contraseña maestra"
+                    : isEn
+                      ? "Unlock with quick PIN"
+                      : "Desbloquear con PIN rápido"}
+                </button>
+              </div>
+            )}
 
             <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-[12px]">
               {authView === "unlock" ? (
@@ -671,7 +1367,10 @@ function PopupApp() {
                 setSelectedItemId(null);
                 setEditingItem(false);
                 setAddingQuick(false);
+                setConfirmDelete(false);
+                setShowPassHistory(false);
                 setRevealPass(false);
+                setRevealCard(false);
               }}
               className="inline-flex items-center gap-1.5 rounded-control px-2 py-1 text-[13px] font-medium text-[#E4EEE8] hover:bg-[#1B3228] cursor-pointer"
             >
@@ -721,6 +1420,7 @@ function PopupApp() {
                 strokeWidth={1.6}
               />
               <input
+                ref={searchInputRef}
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -751,6 +1451,8 @@ function PopupApp() {
               onClick={async () => {
                 await browser.runtime.sendMessage({ type: "LOCK_VAULT" } satisfies ExtensionMessage);
                 setUnlocked(false);
+                setAuthView("unlock");
+                setUsePinMode(hasPin);
               }}
               aria-label={t("vault.lock")}
               title={t("vault.lock")}
@@ -763,22 +1465,50 @@ function PopupApp() {
       </header>
 
       {feedback && (
-        <div className="flex items-center gap-2 border-b border-border bg-raised px-3 py-1.5 text-[12px] text-accent">
-          <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-          <span className="truncate">{feedback}</span>
+        <div
+          role="status"
+          className={`flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12px] ${
+            feedback.variant === "danger"
+              ? "bg-danger/10 text-danger"
+              : "bg-raised text-accent"
+          }`}
+        >
+          {feedback.variant === "danger" ? (
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+          ) : (
+            <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+          )}
+          <span className="truncate">{feedback.text}</span>
+        </div>
+      )}
+
+      {clipboardRemaining > 0 && (
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1 text-[11px] text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <Clock className="h-3 w-3 text-accent" strokeWidth={1.7} />
+            {t("vault.clipboardCountdown", { seconds: clipboardRemaining })}
+          </span>
+          <button
+            type="button"
+            onClick={() => void clearClipboardNow()}
+            className="font-medium text-accent hover:underline cursor-pointer"
+          >
+            {t("vault.clearClipboardNow")}
+          </button>
         </div>
       )}
 
       {/* Contenido principal desplazable */}
       <main className="flex-1 overflow-y-auto p-3">
-        {/* 1. FORMULARIO DE ALTA RAPIDA (Login, Tarjeta o Nota) */}
+        {/* 1. FORMULARIO DE ALTA RAPIDA (Acceso, Tarjeta, Identidad o Nota) */}
         {addingQuick ? (
           <div className="rounded-panel border border-border bg-surface p-3.5 shadow-panel">
-            <div className="mb-3 grid grid-cols-3 gap-1 rounded-control border border-border bg-bg p-0.5">
+            <div className="mb-3 grid grid-cols-4 gap-1 rounded-control border border-border bg-bg p-0.5">
               {(
                 [
                   { id: "login", label: isEn ? "Login" : "Acceso", icon: KeyRound },
                   { id: "card", label: isEn ? "Card" : "Tarjeta", icon: CreditCard },
+                  { id: "identity", label: isEn ? "ID" : "Ident.", icon: IdCard },
                   { id: "note", label: isEn ? "Note" : "Nota", icon: FileText },
                 ] as const
               ).map((opt) => {
@@ -788,7 +1518,7 @@ function PopupApp() {
                     key={opt.id}
                     type="button"
                     onClick={() => setQuickType(opt.id)}
-                    className={`flex h-7 items-center justify-center gap-1 rounded-control text-[11.5px] font-medium cursor-pointer ${
+                    className={`flex h-7 items-center justify-center gap-1 rounded-control text-[11px] font-medium cursor-pointer ${
                       quickType === opt.id ? "bg-primary text-white" : "text-muted hover:text-text"
                     }`}
                   >
@@ -800,95 +1530,7 @@ function PopupApp() {
             </div>
 
             <form onSubmit={handleQuickCreate} className="flex flex-col gap-2.5">
-              <Input
-                compact
-                label={t("vault.name")}
-                value={quickName}
-                onChange={(e) => setQuickName(e.target.value)}
-                required
-              />
-              {quickType === "login" && (
-                <>
-                  <Input
-                    compact
-                    label={t("vault.username")}
-                    value={quickUser}
-                    onChange={(e) => setQuickUser(e.target.value)}
-                  />
-                  <PasswordField
-                    label={t("vault.password")}
-                    value={quickPass}
-                    onChange={(e) => setQuickPass(e.target.value)}
-                    onGenerate={() =>
-                      setQuickPass(
-                        generatePassword({
-                          length: 20,
-                          uppercase: true,
-                          lowercase: true,
-                          digits: true,
-                          symbols: true,
-                        }),
-                      )
-                    }
-                  />
-                  <Input
-                    compact
-                    label={t("vault.website")}
-                    value={quickUrl}
-                    onChange={(e) => setQuickUrl(e.target.value)}
-                    placeholder="https://..."
-                  />
-                  <Input
-                    compact
-                    label="2FA TOTP (Base32 / otpauth://)"
-                    value={quickTotp}
-                    onChange={(e) => setQuickTotp(e.target.value)}
-                    placeholder="JBSWY3DPEHPK3PXP"
-                  />
-                </>
-              )}
-              {quickType === "card" && (
-                <>
-                  <Input
-                    compact
-                    label={isEn ? "Cardholder name" : "Titular"}
-                    value={quickCardHolder}
-                    onChange={(e) => setQuickCardHolder(e.target.value)}
-                  />
-                  <Input
-                    compact
-                    label={isEn ? "Number" : "Número de tarjeta"}
-                    value={quickCardNumber}
-                    onChange={(e) => setQuickCardNumber(e.target.value)}
-                  />
-                  <div className="grid grid-cols-3 gap-2">
-                    <Input
-                      compact
-                      label={isEn ? "Month" : "Mes"}
-                      value={quickCardMonth}
-                      onChange={(e) => setQuickCardMonth(e.target.value)}
-                    />
-                    <Input
-                      compact
-                      label={isEn ? "Year" : "Año"}
-                      value={quickCardYear}
-                      onChange={(e) => setQuickCardYear(e.target.value)}
-                    />
-                    <Input
-                      compact
-                      label="CVV"
-                      value={quickCardCvv}
-                      onChange={(e) => setQuickCardCvv(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
-              <Textarea
-                label={isEn ? "Notes" : "Notas"}
-                value={quickNotes}
-                onChange={(e) => setQuickNotes(e.target.value)}
-                className="min-h-[60px]"
-              />
+              {renderEntryFormFields()}
               <div className="mt-1 flex justify-end gap-2">
                 <Button size="compact" variant="secondary" onClick={() => setAddingQuick(false)}>
                   {t("common.cancel")}
@@ -900,63 +1542,13 @@ function PopupApp() {
             </form>
           </div>
         ) : selectedItem ? (
-          /* 2. VISTA DE DETALLE / EDICION DE ELEMENTO (Estilo Bitwarden) */
+          /* 2. VISTA DE DETALLE / EDICION DE ELEMENTO */
           editingItem ? (
             <form
               onSubmit={handleSaveEdit}
               className="flex flex-col gap-2.5 rounded-panel border border-border bg-surface p-3.5"
             >
-              <Input
-                compact
-                label={t("vault.name")}
-                value={quickName}
-                onChange={(e) => setQuickName(e.target.value)}
-                required
-              />
-              {selectedItem.type === "login" && (
-                <>
-                  <Input
-                    compact
-                    label={t("vault.username")}
-                    value={quickUser}
-                    onChange={(e) => setQuickUser(e.target.value)}
-                  />
-                  <PasswordField
-                    label={t("vault.password")}
-                    value={quickPass}
-                    onChange={(e) => setQuickPass(e.target.value)}
-                    onGenerate={() =>
-                      setQuickPass(
-                        generatePassword({
-                          length: 20,
-                          uppercase: true,
-                          lowercase: true,
-                          digits: true,
-                          symbols: true,
-                        }),
-                      )
-                    }
-                  />
-                  <Input
-                    compact
-                    label={t("vault.website")}
-                    value={quickUrl}
-                    onChange={(e) => setQuickUrl(e.target.value)}
-                  />
-                  <Input
-                    compact
-                    label="2FA TOTP"
-                    value={quickTotp}
-                    onChange={(e) => setQuickTotp(e.target.value)}
-                  />
-                </>
-              )}
-              <Textarea
-                label={isEn ? "Notes" : "Notas"}
-                value={quickNotes}
-                onChange={(e) => setQuickNotes(e.target.value)}
-                className="min-h-[60px]"
-              />
+              {renderEntryFormFields()}
               <div className="flex justify-end gap-2 pt-1">
                 <Button size="compact" variant="secondary" onClick={() => setEditingItem(false)}>
                   {t("common.cancel")}
@@ -973,7 +1565,7 @@ function PopupApp() {
                   <BitwardenCipherAvatar
                     name={selectedItem.data.name}
                     type={selectedItem.type}
-                    uri={selectedItem.data.login?.uris[0]?.uri}
+                    uri={settings.showSiteIcons ? selectedItem.data.login?.uris[0]?.uri : undefined}
                     size="md"
                   />
                   <div className="min-w-0">
@@ -983,16 +1575,37 @@ function PopupApp() {
                     <div className="truncate text-caption">
                       {selectedItem.data.login?.username ||
                         selectedItem.data.card?.cardholderName ||
-                        selectedItem.type}
+                        (selectedItem.data.identity
+                          ? [selectedItem.data.identity.firstName, selectedItem.data.identity.lastName]
+                              .filter(Boolean)
+                              .join(" ") || selectedItem.data.identity.email
+                          : selectedItem.type)}
                     </div>
                   </div>
                 </div>
-                {(selectedItem.type === "login" || selectedItem.type === "card") && (
+                {(selectedItem.type === "login" ||
+                  selectedItem.type === "card" ||
+                  selectedItem.type === "identity") && (
                   <Button size="compact" onClick={() => void handleFill(selectedItem.id)}>
                     {t("ext.fill")}
                   </Button>
                 )}
               </div>
+
+              {selectedHealthWarnings.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-[11.5px] text-warning">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                  <span>{isEn ? "Security notice:" : "Aviso de seguridad:"}</span>
+                  {selectedHealthWarnings.map((w) => (
+                    <span
+                      key={w}
+                      className="rounded-pill border border-warning/40 px-2 py-0.5 text-[10.5px] font-semibold"
+                    >
+                      {w}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {selectedItem.data.login && (
                 <div className="divide-y divide-border rounded-panel border border-border bg-surface overflow-hidden">
@@ -1081,20 +1694,16 @@ function PopupApp() {
                     </div>
                   )}
 
-                  {selectedItem.data.login.uris[0]?.uri && (
-                    <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                  {selectedItem.data.login.uris.map((u, idx) => (
+                    <div key={`${u.uri}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2.5">
                       <div className="min-w-0">
-                        <div className="text-[11px] text-muted">{t("vault.website")}</div>
-                        <div className="truncate text-[12px] text-accent">
-                          {selectedItem.data.login.uris[0]!.uri}
+                        <div className="text-[11px] text-muted">
+                          {t("vault.website")} {selectedItem.data.login!.uris.length > 1 ? `#${idx + 1}` : ""}
                         </div>
+                        <div className="truncate text-[12px] text-accent">{u.uri}</div>
                       </div>
                       <a
-                        href={
-                          selectedItem.data.login.uris[0]!.uri.startsWith("http")
-                            ? selectedItem.data.login.uris[0]!.uri
-                            : `https://${selectedItem.data.login.uris[0]!.uri}`
-                        }
+                        href={u.uri.startsWith("http") ? u.uri : `https://${u.uri}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text"
@@ -1102,7 +1711,7 @@ function PopupApp() {
                         <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.6} />
                       </a>
                     </div>
-                  )}
+                  ))}
                 </div>
               )}
 
@@ -1110,18 +1719,35 @@ function PopupApp() {
                 <div className="divide-y divide-border rounded-panel border border-border bg-surface overflow-hidden">
                   <div className="flex items-center justify-between px-3 py-2.5">
                     <div>
-                      <div className="text-[11px] text-muted">{isEn ? "Number" : "Número"}</div>
+                      <div className="text-[11px] text-muted">
+                        {isEn ? "Number" : "Número"} {selectedItem.data.card.brand ? `· ${selectedItem.data.card.brand}` : ""}
+                      </div>
                       <div className="font-mono text-[13px] text-text">
-                        {selectedItem.data.card.number}
+                        {revealCard
+                          ? selectedItem.data.card.number
+                          : maskCardNumber(selectedItem.data.card.number)}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => copyText("Tarjeta", selectedItem.data.card!.number)}
-                      className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
-                    >
-                      <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
-                    </button>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setRevealCard((v) => !v)}
+                        className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+                      >
+                        {revealCard ? (
+                          <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText("Tarjeta", selectedItem.data.card!.number)}
+                        className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center justify-between px-3 py-2.5">
                     <div>
@@ -1130,7 +1756,7 @@ function PopupApp() {
                       </div>
                       <div className="font-mono text-[13px] text-text">
                         {selectedItem.data.card.expMonth}/{selectedItem.data.card.expYear} ·{" "}
-                        {selectedItem.data.card.code}
+                        {revealCard ? selectedItem.data.card.code : "•••"}
                       </div>
                     </div>
                     <button
@@ -1144,32 +1770,188 @@ function PopupApp() {
                 </div>
               )}
 
+              {selectedItem.data.identity && (
+                <div className="divide-y divide-border rounded-panel border border-border bg-surface overflow-hidden">
+                  {(
+                    [
+                      [
+                        isEn ? "Full name" : "Nombre completo",
+                        [selectedItem.data.identity.firstName, selectedItem.data.identity.lastName]
+                          .filter(Boolean)
+                          .join(" "),
+                      ],
+                      [t("auth.email"), selectedItem.data.identity.email],
+                      [t("vault.phone"), selectedItem.data.identity.phone],
+                      [t("vault.company"), selectedItem.data.identity.company],
+                      [
+                        isEn ? "Address" : "Dirección",
+                        [
+                          selectedItem.data.identity.address1,
+                          selectedItem.data.identity.postalCode,
+                          selectedItem.data.identity.city,
+                          selectedItem.data.identity.country,
+                        ]
+                          .filter(Boolean)
+                          .join(", "),
+                      ],
+                      [isEn ? "Tax ID" : "NIF / CIF", selectedItem.data.identity.taxId],
+                    ] as Array<[string, string]>
+                  )
+                    .filter(([, val]) => Boolean(val))
+                    .map(([label, val]) => (
+                      <div key={label} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-muted">{label}</div>
+                          <div className="truncate text-[13px] text-text">{val}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyText(label, val)}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {selectedItem.data.customFields && selectedItem.data.customFields.length > 0 && (
+                <div className="divide-y divide-border rounded-panel border border-border bg-surface overflow-hidden">
+                  {selectedItem.data.customFields.map((field, idx) => {
+                    const isHidden = field.type === "hidden" && !revealedCustomIdx[idx];
+                    return (
+                      <div key={`${field.name}-${idx}`} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-muted">{field.name}</div>
+                          <div className="truncate font-mono text-[12.5px] text-text">
+                            {isHidden ? "••••••••" : field.value}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-0.5">
+                          {field.type === "hidden" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevealedCustomIdx((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised cursor-pointer"
+                            >
+                              {isHidden ? (
+                                <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
+                              ) : (
+                                <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => copyText(field.name, field.value)}
+                            className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised cursor-pointer"
+                          >
+                            <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {selectedItem.data.notes && (
                 <div className="rounded-panel border border-border bg-surface p-3">
-                  <div className="text-[11px] text-muted mb-1">{isEn ? "Notes" : "Notas"}</div>
+                  <div className="text-[11px] text-muted mb-1">{t("vault.notes")}</div>
                   <p className="whitespace-pre-wrap text-[12.5px] text-text">
                     {selectedItem.data.notes}
                   </p>
                 </div>
               )}
 
-              <Button
-                variant="danger"
-                size="compact"
-                className="w-full"
-                onClick={async () => {
-                  await browser.runtime.sendMessage({
-                    type: "DELETE_ENTRY",
-                    entryId: selectedItem.id,
-                  } satisfies ExtensionMessage);
-                  setSelectedItemId(null);
-                  await loadVaultState();
-                  notify(t("vault.trashedToast"));
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
-                {t("common.delete")}
-              </Button>
+              {selectedItem.data.login?.passwordHistory &&
+                selectedItem.data.login.passwordHistory.length > 0 && (
+                  <div className="rounded-panel border border-border bg-surface overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowPassHistory((v) => !v)}
+                      className="flex w-full items-center justify-between px-3 py-2 text-[12px] font-medium text-muted hover:bg-raised hover:text-text cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <History className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        {t("vault.passwordHistory")} ({selectedItem.data.login.passwordHistory.length})
+                      </span>
+                      <span>{showPassHistory ? "−" : "+"}</span>
+                    </button>
+                    {showPassHistory && (
+                      <div className="divide-y divide-border border-t border-border">
+                        {selectedItem.data.login.passwordHistory.map((h, i) => (
+                          <div key={i} className="flex items-center justify-between gap-2 px-3 py-2">
+                            <div className="min-w-0">
+                              <div className="truncate font-mono text-[12px] text-text">
+                                {h.password}
+                              </div>
+                              <div className="text-[10.5px] text-muted">
+                                {new Date(h.changedAt).toLocaleString(locale)}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copyText(t("vault.password"), h.password)}
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-muted hover:bg-raised cursor-pointer"
+                            >
+                              <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              {confirmDelete ? (
+                <div className="rounded-panel border border-danger/50 bg-danger/10 p-3 flex flex-col gap-2">
+                  <div className="text-[12px] font-medium text-danger">
+                    {isEn
+                      ? "Delete this item permanently from the extension?"
+                      : "¿Seguro que deseas eliminar este elemento?"}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="compact"
+                      onClick={async () => {
+                        await browser.runtime.sendMessage({
+                          type: "DELETE_ENTRY",
+                          entryId: selectedItem.id,
+                        } satisfies ExtensionMessage);
+                        setConfirmDelete(false);
+                        setSelectedItemId(null);
+                        await loadVaultState();
+                        notify(t("vault.trashedToast"));
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      {t("common.delete")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  variant="danger"
+                  size="compact"
+                  className="w-full"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  {t("common.delete")}
+                </Button>
+              )}
             </div>
           )
         ) : (
@@ -1206,7 +1988,7 @@ function PopupApp() {
                             <BitwardenCipherAvatar
                               name={m.data.name}
                               type={m.type}
-                              uri={m.data.login?.uris[0]?.uri}
+                              uri={settings.showSiteIcons ? m.data.login?.uris[0]?.uri : undefined}
                               size="sm"
                             />
                             <div className="min-w-0">
@@ -1223,6 +2005,16 @@ function PopupApp() {
                             <Button size="compact" onClick={() => void handleFill(m.id)}>
                               {t("ext.fill")}
                             </Button>
+                            {m.data.login?.totpSecret && totpMap[m.id] && (
+                              <button
+                                type="button"
+                                title={t("vault.copyTotp")}
+                                onClick={() => copyText("2FA", totpMap[m.id]!.code)}
+                                className="flex h-7 px-1.5 items-center justify-center rounded-control border border-border text-[10px] font-semibold text-accent hover:bg-raised cursor-pointer"
+                              >
+                                2FA
+                              </button>
+                            )}
                             {m.data.login?.password && (
                               <button
                                 type="button"
@@ -1257,7 +2049,7 @@ function PopupApp() {
                             <BitwardenCipherAvatar
                               name={item.data.name}
                               type={item.type}
-                              uri={item.data.login?.uris[0]?.uri}
+                              uri={settings.showSiteIcons ? item.data.login?.uris[0]?.uri : undefined}
                               size="sm"
                             />
                             <div className="min-w-0">
@@ -1265,7 +2057,10 @@ function PopupApp() {
                                 {item.data.name}
                               </div>
                               <div className="truncate text-caption">
-                                {item.data.login?.username || item.data.card?.cardholderName || ""}
+                                {item.data.login?.username ||
+                                  item.data.card?.cardholderName ||
+                                  item.data.identity?.email ||
+                                  ""}
                               </div>
                             </div>
                           </div>
@@ -1278,16 +2073,17 @@ function PopupApp() {
 
                 {/* Seccion 3: Filtros por tipo + Todos los elementos */}
                 <section>
-                  <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                       {t("ext.allItems")} ({filteredAll.length})
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       {(
                         [
                           { id: "all", label: isEn ? "All" : "Todos" },
                           { id: "login", label: isEn ? "Logins" : "Accesos" },
                           { id: "card", label: isEn ? "Cards" : "Tarjetas" },
+                          { id: "identity", label: isEn ? "IDs" : "Ident." },
                           { id: "note", label: isEn ? "Notes" : "Notas" },
                         ] as const
                       ).map((f) => (
@@ -1323,7 +2119,7 @@ function PopupApp() {
                             <BitwardenCipherAvatar
                               name={item.data.name}
                               type={item.type}
-                              uri={item.data.login?.uris[0]?.uri}
+                              uri={settings.showSiteIcons ? item.data.login?.uris[0]?.uri : undefined}
                               size="sm"
                             />
                             <div className="min-w-0">
@@ -1331,6 +2127,7 @@ function PopupApp() {
                               <div className="truncate text-caption">
                                 {item.data.login?.username ||
                                   item.data.card?.cardholderName ||
+                                  item.data.identity?.email ||
                                   (item.type === "note" ? (isEn ? "Secure note" : "Nota segura") : "")}
                               </div>
                             </div>
@@ -1359,7 +2156,9 @@ function PopupApp() {
                                 <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
                               </button>
                             )}
-                            {(item.type === "login" || item.type === "card") && (
+                            {(item.type === "login" ||
+                              item.type === "card" ||
+                              item.type === "identity") && (
                               <Button
                                 size="compact"
                                 variant="secondary"
@@ -1403,6 +2202,9 @@ function PopupApp() {
                       const formatted = state
                         ? `${state.code.slice(0, 3)} ${state.code.slice(3)}`
                         : "--- ---";
+                      const nextFormatted = state
+                        ? `${state.nextCode.slice(0, 3)} ${state.nextCode.slice(3)}`
+                        : "";
                       return (
                         <div
                           key={item.id}
@@ -1412,7 +2214,7 @@ function PopupApp() {
                             <TotpRing
                               remainingSeconds={state?.remaining ?? 30}
                               period={state?.period ?? 30}
-                              size={34}
+                              size={36}
                             />
                             <div className="min-w-0">
                               <div className="truncate text-[12px] font-medium text-text">
@@ -1421,6 +2223,11 @@ function PopupApp() {
                               <div className="text-[16px] font-semibold tracking-widest text-accent text-secret">
                                 {formatted}
                               </div>
+                              {nextFormatted && (
+                                <div className="text-[10.5px] font-mono text-muted">
+                                  {t("auth2fa.nextCode", { code: nextFormatted })}
+                                </div>
+                              )}
                             </div>
                           </div>
                           <div className="flex items-center gap-1">
@@ -1449,7 +2256,7 @@ function PopupApp() {
               </div>
             )}
 
-            {/* TAB 3: GENERADOR (Opciones completas + Historial estilo Bitwarden) */}
+            {/* TAB 3: GENERADOR (Opciones completas persistentes + Historial) */}
             {tab === "generator" && (
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1458,7 +2265,7 @@ function PopupApp() {
                       type="button"
                       onClick={() => {
                         setGenMode("password");
-                        regenerateSecret({ mode: "password" });
+                        regenerateSecret({ mode: "password", persist: true });
                       }}
                       className={`h-7 rounded-control text-[12px] font-medium cursor-pointer ${
                         genMode === "password" ? "bg-primary text-white" : "text-muted hover:text-text"
@@ -1470,7 +2277,7 @@ function PopupApp() {
                       type="button"
                       onClick={() => {
                         setGenMode("passphrase");
-                        regenerateSecret({ mode: "passphrase" });
+                        regenerateSecret({ mode: "passphrase", persist: true });
                       }}
                       className={`h-7 rounded-control text-[12px] font-medium cursor-pointer ${
                         genMode === "passphrase" ? "bg-primary text-white" : "text-muted hover:text-text"
@@ -1497,13 +2304,29 @@ function PopupApp() {
                   <div className="rounded-card border border-border bg-surface overflow-hidden">
                     <div className="flex items-center justify-between border-b border-border px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
                       <span>{isEn ? "Generator History" : "Historial del generador"}</span>
-                      <button
-                        type="button"
-                        onClick={() => setShowGenHistory(false)}
-                        className="text-muted hover:text-text cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {genHistory.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGenHistory([]);
+                              void browser.storage.local
+                                .remove(LOCAL_STORAGE_KEYS.GENERATOR_HISTORY)
+                                .catch(() => undefined);
+                            }}
+                            className="text-[10.5px] font-normal text-danger hover:underline cursor-pointer"
+                          >
+                            {isEn ? "Clear" : "Limpiar"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowGenHistory(false)}
+                          className="text-muted hover:text-text cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                     {genHistory.length === 0 ? (
                       <div className="p-4 text-center text-[12px] text-muted">
@@ -1575,7 +2398,7 @@ function PopupApp() {
                             onChange={(e) => {
                               const v = Number(e.target.value);
                               setGenLength(v);
-                              regenerateSecret({ len: v });
+                              regenerateSecret({ len: v, persist: true });
                             }}
                             className="w-full accent-[#2E8B62]"
                           />
@@ -1584,7 +2407,7 @@ function PopupApp() {
                               checked={genUpper}
                               onCheckedChange={(v) => {
                                 setGenUpper(v);
-                                regenerateSecret({ upper: v });
+                                regenerateSecret({ upper: v, persist: true });
                               }}
                               label="A-Z"
                             />
@@ -1592,7 +2415,7 @@ function PopupApp() {
                               checked={genLower}
                               onCheckedChange={(v) => {
                                 setGenLower(v);
-                                regenerateSecret({ lower: v });
+                                regenerateSecret({ lower: v, persist: true });
                               }}
                               label="a-z"
                             />
@@ -1600,7 +2423,7 @@ function PopupApp() {
                               checked={genDigits}
                               onCheckedChange={(v) => {
                                 setGenDigits(v);
-                                regenerateSecret({ digits: v });
+                                regenerateSecret({ digits: v, persist: true });
                               }}
                               label="0-9"
                             />
@@ -1608,7 +2431,7 @@ function PopupApp() {
                               checked={genSymbols}
                               onCheckedChange={(v) => {
                                 setGenSymbols(v);
-                                regenerateSecret({ symbols: v });
+                                regenerateSecret({ symbols: v, persist: true });
                               }}
                               label="!@#$%^&*"
                             />
@@ -1616,25 +2439,67 @@ function PopupApp() {
                               checked={genNoAmbiguous}
                               onCheckedChange={(v) => {
                                 setGenNoAmbiguous(v);
-                                regenerateSecret({ noAmbiguous: v });
+                                regenerateSecret({ noAmbiguous: v, persist: true });
                               }}
                               label={isEn ? "Avoid ambiguous" : "Sin ambiguos"}
                             />
                           </div>
                         </>
                       ) : (
-                        <input
-                          type="range"
-                          min={3}
-                          max={10}
-                          value={genWords}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            setGenWords(v);
-                            regenerateSecret({ words: v });
-                          }}
-                          className="w-full accent-[#2E8B62]"
-                        />
+                        <>
+                          <input
+                            type="range"
+                            min={3}
+                            max={10}
+                            value={genWords}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              setGenWords(v);
+                              regenerateSecret({ words: v, persist: true });
+                            }}
+                            className="w-full accent-[#2E8B62]"
+                          />
+                          <div className="flex items-center justify-between gap-2 text-[12px]">
+                            <span className="text-muted">{t("gen.separator")}</span>
+                            <div className="flex gap-1">
+                              {["-", ".", "_", " "].map((sep) => (
+                                <button
+                                  key={sep}
+                                  type="button"
+                                  onClick={() => {
+                                    setGenSeparator(sep);
+                                    regenerateSecret({ separator: sep, persist: true });
+                                  }}
+                                  className={`h-6 w-7 rounded border font-mono text-[11px] cursor-pointer ${
+                                    genSeparator === sep
+                                      ? "border-primary bg-primary text-white"
+                                      : "border-border bg-bg text-muted"
+                                  }`}
+                                >
+                                  {sep === " " ? "␣" : sep}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <Checkbox
+                              checked={genCapitalize}
+                              onCheckedChange={(v) => {
+                                setGenCapitalize(v);
+                                regenerateSecret({ capitalize: v, persist: true });
+                              }}
+                              label={t("gen.capitalize")}
+                            />
+                            <Checkbox
+                              checked={genIncludeNumber}
+                              onCheckedChange={(v) => {
+                                setGenIncludeNumber(v);
+                                regenerateSecret({ includeNumber: v, persist: true });
+                              }}
+                              label={t("gen.includeNumber")}
+                            />
+                          </div>
+                        </>
                       )}
                       <div className="flex items-center justify-between border-t border-border pt-2 text-[11px] text-muted">
                         <span>{t("gen.estimatedStrength")}</span>
@@ -1657,14 +2522,21 @@ function PopupApp() {
                     {isEn ? "Account" : "Cuenta"}
                   </div>
                   <div className="mt-1 truncate text-[13px] font-semibold text-text">{email}</div>
-                  <div className="mt-1 text-[11px] text-accent">
-                    {connected
-                      ? isEn
-                        ? "Connected · AES-256-GCM v2"
-                        : "Conectado · AES-256-GCM v2"
-                      : isEn
-                        ? "Offline encrypted vault"
-                        : "Bóveda local cifrada"}
+                  <div className="mt-1 flex items-center justify-between text-[11px]">
+                    <span className="text-accent">
+                      {connected
+                        ? isEn
+                          ? "Connected · AES-256-GCM v2"
+                          : "Conectado · AES-256-GCM v2"
+                        : isEn
+                          ? "Offline encrypted vault"
+                          : "Bóveda local cifrada"}
+                    </span>
+                    {pendingSyncCount > 0 && (
+                      <span className="rounded-pill bg-warning/15 px-2 py-0.5 text-[10px] font-medium text-warning">
+                        {pendingSyncCount} {isEn ? "pending" : "pendiente(s)"}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -1689,7 +2561,7 @@ function PopupApp() {
                     <Settings className="h-3.5 w-3.5 text-muted" strokeWidth={1.6} />
                   </button>
                   <a
-                    href="http://localhost:5173"
+                    href={deriveWebVaultUrl(serverUrl)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex w-full items-center justify-between px-3 py-2.5 text-left hover:bg-raised"
@@ -1699,11 +2571,19 @@ function PopupApp() {
                   </a>
                   <div className="flex items-center justify-between px-3 py-2">
                     <span className="text-[12.5px] text-muted">{isEn ? "Theme" : "Tema"}</span>
-                    <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
+                    <ThemeToggle
+                      theme={theme}
+                      onChange={(th) => void persistSettingsPatch({ theme: th })}
+                      locale={locale}
+                      compact
+                    />
                   </div>
                   <div className="flex items-center justify-between px-3 py-2">
                     <span className="text-[12.5px] text-muted">{isEn ? "Language" : "Idioma"}</span>
-                    <LocaleToggle locale={locale} onChange={setLocale} />
+                    <LocaleToggle
+                      locale={locale}
+                      onChange={(l) => void persistSettingsPatch({ locale: l })}
+                    />
                   </div>
                   <button
                     type="button"
@@ -1712,6 +2592,8 @@ function PopupApp() {
                         type: "LOCK_VAULT",
                       } satisfies ExtensionMessage);
                       setUnlocked(false);
+                      setAuthView("unlock");
+                      setUsePinMode(hasPin);
                     }}
                     className="flex w-full items-center justify-between px-3 py-2.5 text-left hover:bg-raised cursor-pointer"
                   >
@@ -1753,6 +2635,7 @@ function PopupApp() {
                 setSelectedItemId(null);
                 setEditingItem(false);
                 setAddingQuick(false);
+                setConfirmDelete(false);
                 setTab(item.id);
               }}
               className={`flex flex-col items-center justify-center gap-0.5 py-2 transition-colors cursor-pointer ${
