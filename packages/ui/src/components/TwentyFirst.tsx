@@ -1,6 +1,6 @@
 // Componentes modernos inspirados en 21st.dev adaptados al sistema de diseno verde bosque de Klaveo
-import React, { useRef, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import React, { useRef } from "react";
+import { motion } from "framer-motion";
 import { CheckCircle2, KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { cn } from "../utils.js";
 
@@ -15,43 +15,17 @@ export interface SpotlightCardProps extends React.HTMLAttributes<HTMLDivElement>
 export const SpotlightCard: React.FC<SpotlightCardProps> = ({
   children,
   className,
-  spotlightColor = "rgba(124, 203, 162, 0.14)",
   ...props
 }) => {
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  const prefersReduced = useReducedMotion();
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const [hovered, setHovered] = useState(false);
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (prefersReduced || !cardRef.current) return;
-    const rect = cardRef.current.getBoundingClientRect();
-    setPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-  };
-
   return (
     <div
-      ref={cardRef}
-      onMouseMove={handleMouseMove}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       className={cn(
-        "relative overflow-hidden rounded-panel border border-border bg-surface shadow-panel transition-colors duration-200 hover:border-accent/50",
+        "relative overflow-hidden rounded-panel border border-border bg-surface shadow-panel transition-colors duration-150",
         className,
       )}
       {...props}
     >
-      {!prefersReduced && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -inset-px transition-opacity duration-300"
-          style={{
-            opacity: hovered ? 1 : 0,
-            background: `radial-gradient(380px circle at ${pos.x}px ${pos.y}px, ${spotlightColor}, transparent 65%)`,
-          }}
-        />
-      )}
-      <div className="relative z-10">{children}</div>
+      {children}
     </div>
   );
 };

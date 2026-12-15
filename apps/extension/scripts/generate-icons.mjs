@@ -1,4 +1,4 @@
-// Script determinista para generar los iconos PNG (16, 32, 48, 128 px) de la extension Klaveo
+// Script determinista con supermuestreo 4x4 para generar iconos PNG nitidos (16, 32, 48, 128 px) de Klaveo
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,34 +28,89 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crc]);
 }
 
+function roundedBoxSdf(px, py, halfW, halfH, radius) {
+  const qx = Math.abs(px) - halfW + radius;
+  const qy = Math.abs(py) - halfH + radius;
+  return (
+    Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) +
+    Math.min(Math.max(qx, qy), 0) -
+    radius
+  );
+}
+
+function distToSegment(px, py, ax, ay, bx, by) {
+  const pax = px - ax;
+  const pay = py - ay;
+  const bax = bx - ax;
+  const bay = by - ay;
+  const h = Math.max(0, Math.min(1, (pax * bax + pay * bay) / (bax * bax + bay * bay)));
+  return Math.hypot(pax - bax * h, pay - bay * h);
+}
+
+function samplePixel(nx, ny) {
+  // Coordenadas centradas [-0.5, 0.5]
+  const cx = nx - 0.5;
+  const cy = ny - 0.5;
+  const outerSdf = roundedBoxSdf(cx, cy, 0.48, 0.48, 0.14);
+  if (outerSdf > 0) {
+    return [0, 0, 0, 0];
+  }
+
+  // Borde esmeralda (#2E8B62) y fondo bosque (#15271F)
+  let r = 0x15;
+  let g = 0x27;
+  let b = 0x1f;
+  if (outerSdf > -0.055) {
+    r = 0x2e;
+    g = 0x8b;
+    b = 0x62;
+  }
+
+  // Monograma K dorado (#FFD400) nitido con trazos geometricos
+  const dStem = distToSegment(nx, ny, 0.30, 0.22, 0.30, 0.78);
+  const dUpper = distToSegment(nx, ny, 0.35, 0.52, 0.72, 0.22);
+  const dLower = distToSegment(nx, ny, 0.44, 0.48, 0.73, 0.78);
+  const strokeHalf = 0.068;
+
+  if (dStem <= strokeHalf || dUpper <= strokeHalf || dLower <= strokeHalf) {
+    r = 0xff;
+    g = 0xd4;
+    b = 0x00;
+  }
+
+  return [r, g, b, 255];
+}
+
 function renderKlaveoIcon(size) {
+  const samples = 4;
   const raw = Buffer.alloc((size * 4 + 1) * size);
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
     raw[rowStart] = 0;
     for (let x = 0; x < size; x++) {
-      const nx = x / size;
-      const ny = y / size;
-      // Fondo Abeto (#0F1D17), marco Bosque (#264236) y monograma K dorado (#FFD400)
-      let r = 0x0f;
-      let g = 0x1d;
-      let b = 0x17;
-      const a = 0xff;
-      if (nx < 0.08 || nx > 0.92 || ny < 0.08 || ny > 0.92) {
-        r = 0x26;
-        g = 0x42;
-        b = 0x36;
+      let rAcc = 0;
+      let gAcc = 0;
+      let bAcc = 0;
+      let aAcc = 0;
+      for (let sy = 0; sy < samples; sy++) {
+        for (let sx = 0; sx < samples; sx++) {
+          const nx = (x + (sx + 0.5) / samples) / size;
+          const ny = (y + (sy + 0.5) / samples) / size;
+          const [sr, sg, sb, sa] = samplePixel(nx, ny);
+          const alpha = sa / 255;
+          rAcc += sr * alpha;
+          gAcc += sg * alpha;
+          bAcc += sb * alpha;
+          aAcc += sa;
+        }
       }
-      const inStem = nx >= 0.22 && nx <= 0.38 && ny >= 0.16 && ny <= 0.84;
-      const inUpperArm =
-        nx >= 0.36 && nx <= 0.78 && Math.abs(ny - 0.5 + (nx - 0.36) * 0.85) < 0.11;
-      const inLowerArm =
-        nx >= 0.36 && nx <= 0.78 && Math.abs(ny - 0.5 - (nx - 0.36) * 0.85) < 0.11;
-      if (inStem || inUpperArm || inLowerArm) {
-        r = 0xff;
-        g = 0xd4;
-        b = 0x00;
-      }
+      const total = samples * samples;
+      const a = Math.round(aAcc / total);
+      const alphaSum = aAcc / 255;
+      const r = alphaSum > 0 ? Math.round(rAcc / alphaSum) : 0;
+      const g = alphaSum > 0 ? Math.round(gAcc / alphaSum) : 0;
+      const b = alphaSum > 0 ? Math.round(bAcc / alphaSum) : 0;
+
       const p = rowStart + 1 + x * 4;
       raw[p] = r;
       raw[p + 1] = g;
@@ -80,4 +135,4 @@ function renderKlaveoIcon(size) {
 for (const size of [16, 32, 48, 128]) {
   fs.writeFileSync(path.join(outDir, `${size}.png`), renderKlaveoIcon(size));
 }
-console.info("Iconos PNG generados en", outDir);
+console.info("Iconos PNG anti-aliased generados en", outDir);

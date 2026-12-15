@@ -3,3 +3,115 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --klaveo-gold: #ffd400;
+  --klaveo-gold-ink: #f5c84c;
+  --klaveo-gold-muted: color-mix(in oklab, #ffd400 14%, transparent);
+  --klaveo-gold-border: color-mix(in oklab, #ffd400 36%, transparent);
+  --klaveo-digit-ink: #f6c957;
+  --klaveo-symbol-ink: #7ccba2;
+  --klaveo-card-bg: #11221a;
+  --klaveo-card-edge: #2b4e3e;
+}
+
+:root[data-theme="light"] {
+  --klaveo-gold-ink: #8c6200;
+  --klaveo-gold-muted: color-mix(in oklab, #d4a300 14%, transparent);
+  --klaveo-gold-border: color-mix(in oklab, #b38600 40%, transparent);
+  --klaveo-digit-ink: #8a5b00;
+  --klaveo-symbol-ink: #176c48;
+  --klaveo-card-bg: #15271f;
+  --klaveo-card-edge: #2e8b62;
+}
+
+/* Superficie de tarjeta hardware Klaveo (plana y tactil, sin gradientes genericos) */
+.klaveo-vault-card {
+  background-color: var(--klaveo-card-bg);
+  border: 1px solid var(--klaveo-card-edge);
+  color: #e4eee8;
+}
+
+/* Superficies semanticas con color-mix real sobre variables CSS (evita fallback blanco de Tailwind v3) */
+.klaveo-alert-warning {
+  background-color: color-mix(in oklab, var(--warning) 9%, var(--surface));
+  border-color: color-mix(in oklab, var(--warning) 42%, transparent);
+}
+
+.klaveo-alert-warning:hover {
+  background-color: color-mix(in oklab, var(--warning) 14%, var(--surface));
+}
+
+.klaveo-alert-warning-active {
+  background-color: color-mix(in oklab, var(--warning) 18%, var(--surface));
+  border-color: var(--warning);
+}
+
+.klaveo-alert-danger {
+  background-color: color-mix(in oklab, var(--danger) 11%, var(--surface));
+  border-color: color-mix(in oklab, var(--danger) 46%, transparent);
+}
+
+.klaveo-btn-danger {
+  background-color: color-mix(in oklab, var(--danger) 12%, transparent) !important;
+  border-color: color-mix(in oklab, var(--danger) 42%, transparent) !important;
+  color: var(--danger) !important;
+}
+
+.klaveo-btn-danger:hover {
+  background-color: color-mix(in oklab, var(--danger) 20%, transparent) !important;
+  border-color: color-mix(in oklab, var(--danger) 65%, transparent) !important;
+}
+
+/* Sintaxis legible para secretos: letras, digitos (oro) y simbolos (esmeralda) */
+.klaveo-pw-digit {
+  color: var(--klaveo-digit-ink);
+  font-weight: 600;
+}
+
+.klaveo-pw-symbol {
+  color: var(--klaveo-symbol-ink);
+  font-weight: 600;
+}
+
+/* Scrollbar delgado y preciso */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+/* Popup nativo fijo a 380x600 (evita colapso al medir desde 0px en Chrome) y modo fluido en Side Panel / Popout / Pestana */
+html.klaveo-popup-root,
+body.klaveo-popup-body {
+  width: 380px;
+  min-width: 380px;
+  height: 600px;
+  min-height: 600px;
+  overflow: hidden;
+}
+
+html.klaveo-popup-root.klaveo-fluid,
+html.klaveo-popup-root.klaveo-fluid body.klaveo-popup-body {
+  width: 100%;
+  min-width: 0;
+  height: 100vh;
+  min-height: 0;
+}
+
+/* Soporte explicito para Windows High Contrast / Forced Colors */
+@media (forced-colors: active) {
+  .klaveo-vault-card,
+  .klaveo-gold-accent {
+    border: 1px solid CanvasText;
+  }
+}

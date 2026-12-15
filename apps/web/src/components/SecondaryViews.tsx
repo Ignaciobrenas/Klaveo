@@ -1,9 +1,10 @@
 // Vistas secundarias localizadas (es/en) con bordes redondeados y controles de tema e idioma
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Building2,
   Copy,
   Download,
+  KeyRound,
   Laptop,
   Link2,
   ShieldCheck,
@@ -13,9 +14,11 @@ import {
 import {
   base64UrlToBytes,
   buildCipherAad,
+  computePublicKeyFingerprint,
   createKdfParams,
   deriveMasterKeys,
-  encryptJson,
+  encryptJsonPadded,
+  type KdfParams,
 } from "@klaveo/crypto";
 import {
   exportVaultItemsToCsv,
@@ -30,6 +33,7 @@ import {
   Badge,
   Banner,
   Button,
+  CryptoArchitectureCard,
   Input,
   LocaleToggle,
   OtpInput,
@@ -41,7 +45,6 @@ import {
   Textarea,
   type ThemeMode,
   ThemeToggle,
-  VaultSecurityBento,
 } from "@klaveo/ui";
 import type { WebPreferences } from "../state/preferences.js";
 import type { VaultCipher, VaultFolder } from "../state/vaultStore.js";
@@ -101,7 +104,7 @@ export const ImportExportView: React.FC<{
       );
       filename = "klaveo-export.csv";
     } else {
-      const kdfParams = createKdfParams({ memoryKiB: 32768, iterations: 3, parallelism: 2 });
+      const kdfParams = createKdfParams();
       const { protectionKey } = await deriveMasterKeys(
         confirmPassword,
         base64UrlToBytes(kdfParams.salt),
@@ -113,14 +116,14 @@ export const ImportExportView: React.FC<{
         folders,
         items: active,
       };
-      const encrypted = await encryptJson(
+      const encrypted = await encryptJsonPadded(
         protectionKey,
         payload,
-        buildCipherAad({ purpose: "vault-export-v1" }),
+        buildCipherAad({ purpose: "vault-export-v2" }),
       );
       content = JSON.stringify(
         {
-          format: "klaveo-encrypted-export-v1",
+          format: "klaveo-encrypted-export-v2",
           kdfParams,
           encrypted,
         },
@@ -449,6 +452,12 @@ export const SettingsView: React.FC<{
   locale: Locale;
   prefs: WebPreferences;
   twoFactorEnabled: boolean;
+  kdfParams?: KdfParams;
+  publicKey?: string;
+  cacheIntegrityVerified?: boolean;
+  onGenerateRecoveryKit?: (
+    masterPassword: string,
+  ) => Promise<{ recoveryKey: string; recoveryWrappedUserKey: string }>;
   onEnableTotp: () => Promise<{ secret: string; otpauthUri: string }>;
   onVerifyTotp: (code: string) => Promise<{ enabled: boolean; recoveryCodes: string[] }>;
   onDisableTotp: () => Promise<void>;
@@ -463,6 +472,10 @@ export const SettingsView: React.FC<{
   locale,
   prefs,
   twoFactorEnabled,
+  kdfParams,
+  publicKey,
+  cacheIntegrityVerified = false,
+  onGenerateRecoveryKit,
   onEnableTotp,
   onVerifyTotp,
   onDisableTotp,
@@ -481,7 +494,80 @@ export const SettingsView: React.FC<{
   const [verifyCode, setVerifyCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [busy2fa, setBusy2fa] = useState(false);
+  const [fingerprint, setFingerprint] = useState<{ phrase: string; hex: string } | null>(null);
+  const [recoveryMasterPw, setRecoveryMasterPw] = useState("");
+  const [busyRecovery, setBusyRecovery] = useState(false);
+  const [generatedKit, setGeneratedKit] = useState<{
+    recoveryKey: string;
+    recoveryWrappedUserKey: string;
+  } | null>(null);
   const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
+
+  useEffect(() => {
+    if (!publicKey) {
+      setFingerprint(null);
+      return;
+    }
+    let mounted = true;
+    void computePublicKeyFingerprint(publicKey, email)
+      .then((fp) => {
+        if (mounted) setFingerprint({ phrase: fp.phrase, hex: fp.hex });
+      })
+      .catch(() => {
+        if (mounted) setFingerprint(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [publicKey, email]);
+
+  const handleGenerateRecoveryKit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onGenerateRecoveryKit || !recoveryMasterPw.trim()) return;
+    setBusyRecovery(true);
+    try {
+      const kit = await onGenerateRecoveryKit(recoveryMasterPw);
+      setGeneratedKit(kit);
+      setRecoveryMasterPw("");
+      onNotify(
+        locale === "en"
+          ? "256-bit Zero-Knowledge Recovery Key generated locally."
+          : "Clave de recuperación Zero-Knowledge de 256 bits generada localmente.",
+      );
+    } catch {
+      onNotify(
+        locale === "en"
+          ? "Master password is incorrect."
+          : "La contraseña maestra no es correcta.",
+      );
+    } finally {
+      setBusyRecovery(false);
+    }
+  };
+
+  const downloadRecoveryKit = () => {
+    if (!generatedKit) return;
+    const text = [
+      "KLAVEO ZERO-KNOWLEDGE RECOVERY KIT (256-BIT)",
+      "============================================",
+      `Account: ${email}`,
+      `Generated: ${new Date().toISOString()}`,
+      "",
+      `Recovery Key: ${generatedKit.recoveryKey}`,
+      "",
+      `Wrapped User Key (AES-256-GCM + AAD):`,
+      generatedKit.recoveryWrappedUserKey,
+      "",
+      "Store this document offline in a physically secure location.",
+    ].join("\n");
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "klaveo-recovery-kit.txt";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const startTotpSetup = async () => {
     setBusy2fa(true);
@@ -547,17 +633,79 @@ export const SettingsView: React.FC<{
         </Button>
       </header>
 
-      <VaultSecurityBento
-        title={t("auth.zeroKnowledgeTitle")}
-        subtitle={
-          locale === "en"
-            ? "Preferences persist locally in your browser; secrets stay end-to-end encrypted."
-            : locale === "ca"
-              ? "Les preferències es desen localment al navegador; els secrets continuen xifrats d'extrem a extrem."
-              : "Tus preferencias persisten localmente en el navegador; tus secretos siguen cifrados de extremo a extremo."
-        }
-        statusLabel={totpEnabled ? "2FA + AES-256" : "AES-256-GCM"}
+      <CryptoArchitectureCard
+        locale={locale}
+        memoryKiB={kdfParams?.memoryKiB ?? 65536}
+        iterations={kdfParams?.iterations ?? 3}
+        parallelism={kdfParams?.parallelism ?? 4}
+        cacheSealVerified={cacheIntegrityVerified}
+        rsaBits={4096}
+        fingerprintPhrase={fingerprint?.phrase ?? null}
+        fingerprintHex={fingerprint?.hex ?? null}
+        onCopyFingerprint={(value) => {
+          void navigator.clipboard?.writeText(value);
+          onNotify(
+            locale === "en"
+              ? "Security fingerprint copied."
+              : "Huella criptográfica copiada.",
+          );
+        }}
       />
+
+      {onGenerateRecoveryKit && (
+        <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
+          <div className="flex items-center gap-2 font-medium text-text">
+            <KeyRound className="h-4 w-4 text-accent" strokeWidth={1.6} />
+            {locale === "en"
+              ? "Zero-Knowledge Recovery Kit (256-bit)"
+              : "Kit de Recuperación Zero-Knowledge (256 bits)"}
+          </div>
+          <p className="text-caption">
+            {locale === "en"
+              ? "Generate an offline 256-bit CSPRNG recovery key wrapped around your vault key via HKDF-SHA256 + AES-256-GCM."
+              : "Genera una clave de recuperación offline de 256 bits CSPRNG que envuelve tu clave de bóveda con HKDF-SHA256 + AES-256-GCM."}
+          </p>
+          <form onSubmit={handleGenerateRecoveryKit} className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 min-w-[220px]">
+              <PasswordField
+                label={t("ie.confirmMaster")}
+                value={recoveryMasterPw}
+                onChange={(e) => setRecoveryMasterPw(e.target.value)}
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="secondary"
+              loading={busyRecovery}
+              disabled={!recoveryMasterPw.trim()}
+            >
+              <KeyRound className="h-4 w-4" strokeWidth={1.5} />
+              {locale === "en" ? "Generate 256-bit key" : "Generar clave de 256 bits"}
+            </Button>
+          </form>
+          {generatedKit && (
+            <div className="flex flex-col gap-3 rounded-card border border-accent/35 bg-bg p-4">
+              <SecretText
+                label={locale === "en" ? "Recovery Key (KLAV-256)" : "Clave de Recuperación (KLAV-256)"}
+                value={generatedKit.recoveryKey}
+                maskedByDefault={false}
+                locale={locale}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-caption">
+                  {locale === "en"
+                    ? "Keep this offline. It never leaves your browser."
+                    : "Guárdala fuera de línea. Nunca sale de tu navegador."}
+                </span>
+                <Button size="compact" onClick={downloadRecoveryKit}>
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  {locale === "en" ? "Download recovery kit (.txt)" : "Descargar kit (.txt)"}
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <SpotlightCard className="p-5 flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-4">

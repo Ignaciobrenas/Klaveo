@@ -400,9 +400,9 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-1">
+        <div className="flex-1 overflow-y-auto bg-surface divide-y divide-border">
           {filteredCiphers.length === 0 ? (
-            <div className="p-2">
+            <div className="p-4">
               <EmptyState
                 icon={<KeyRound className="h-5 w-5" strokeWidth={1.5} />}
                 title={t("vault.emptyTitle")}
@@ -430,12 +430,12 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onSelectId(item.id);
                     }
                   }}
-                  className={`group flex w-full items-center gap-3 rounded-card border px-3 ${
-                    compactDensity ? "py-1.5" : "py-2.5"
-                  } text-left transition-all duration-150 cursor-pointer ${
+                  className={`relative group flex w-full items-center gap-3 px-3.5 ${
+                    compactDensity ? "py-2" : "py-2.5"
+                  } text-left transition-colors duration-100 cursor-pointer ${
                     selected
-                      ? "bg-raised border-accent/45 shadow-sm"
-                      : "border-transparent hover:bg-surface hover:border-border"
+                      ? "bg-raised before:absolute before:left-0 before:inset-y-0 before:w-[3px] before:bg-primary"
+                      : "bg-surface hover:bg-raised/60"
                   }`}
                 >
                   <BitwardenCipherAvatar

@@ -39,6 +39,8 @@ export const MIN_KDF_LIMITS = {
 
 const HKDF_INFO_AUTH = utf8ToBytes("klaveo-v1-auth");
 const HKDF_INFO_ENC = utf8ToBytes("klaveo-v1-enc");
+const HKDF_INFO_LOCAL_VERIFIER = utf8ToBytes("klaveo-v1-local-verifier");
+const HKDF_INFO_CACHE_MAC = utf8ToBytes("klaveo-v1-cache-mac");
 const HKDF_ZERO_SALT = new Uint8Array(32);
 
 /**
@@ -145,13 +147,18 @@ export async function hkdfExpand(
 export interface DerivedMasterMaterial {
   /** Hash de autenticacion codificado en Base64URL (unico dato enviado al servidor) */
   authHash: string;
+  /** Verificador local independiente (HKDF separado) para desbloqueo offline sin exponer authHash en disco */
+  localVerifier: string;
   /** Clave de proteccion AES-256-GCM no exportable para envolver la clave de usuario */
   protectionKey: CryptoKey;
+  /** Clave HMAC-SHA256 no exportable para sellado de integridad de cache offline */
+  cacheMacKey: CryptoKey;
 }
 
 /**
- * Deriva desde la contraseña maestra el hash de autenticacion y la clave de proteccion.
- * Limpia los buffers intermedios antes de retornar.
+ * Deriva desde la contraseña maestra el hash de autenticacion, el verificador local offline,
+ * la clave de proteccion AES-256-GCM y la clave HMAC-SHA256 de integridad.
+ * Limpia todos los buffers intermedios antes de retornar.
  */
 export async function deriveMasterKeys(
   masterPassword: string,
@@ -161,12 +168,17 @@ export async function deriveMasterKeys(
   const masterKeyBytes = await deriveMasterKeyBytes(masterPassword, salt, params);
   let authBytes: Uint8Array | null = null;
   let encBytes: Uint8Array | null = null;
+  let verifierBytes: Uint8Array | null = null;
+  let macBytes: Uint8Array | null = null;
 
   try {
     authBytes = await hkdfExpand(masterKeyBytes, HKDF_INFO_AUTH);
     encBytes = await hkdfExpand(masterKeyBytes, HKDF_INFO_ENC);
+    verifierBytes = await hkdfExpand(masterKeyBytes, HKDF_INFO_LOCAL_VERIFIER);
+    macBytes = await hkdfExpand(masterKeyBytes, HKDF_INFO_CACHE_MAC);
 
-    const protectionKey = await getWebCrypto().subtle.importKey(
+    const subtle = getWebCrypto().subtle;
+    const protectionKey = await subtle.importKey(
       "raw",
       toArrayBuffer(encBytes),
       { name: "AES-GCM", length: 256 },
@@ -174,11 +186,21 @@ export async function deriveMasterKeys(
       ["encrypt", "decrypt"],
     );
 
+    const cacheMacKey = await subtle.importKey(
+      "raw",
+      toArrayBuffer(macBytes),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign", "verify"],
+    );
+
     return {
       authHash: bytesToBase64Url(authBytes),
+      localVerifier: bytesToBase64Url(verifierBytes),
       protectionKey,
+      cacheMacKey,
     };
   } finally {
-    zeroize(masterKeyBytes, authBytes, encBytes);
+    zeroize(masterKeyBytes, authBytes, encBytes, verifierBytes, macBytes);
   }
 }

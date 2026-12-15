@@ -107,6 +107,27 @@ async function decodeSvgElement(svg: SVGSVGElement): Promise<string | null> {
 }
 
 /**
+ * Decodifica URIs otpauth:// o otpauth-migration:// desde una imagen local (File o Blob pegado).
+ */
+export async function decodeOtpUrisFromImageBlob(blob: Blob): Promise<string[]> {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("image_decode_error"));
+      el.src = url;
+    });
+    const decoded = decodeImageElement(img);
+    return decoded ? extractOtpUrisFromText(decoded) : [];
+  } catch {
+    return [];
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
  * Escanea la pagina activa en busca de codigos QR 2FA (img, canvas, svg) o enlaces otpauth://.
  * Todo el procesamiento es 100 % local y nunca envia capturas fuera del navegador.
  */

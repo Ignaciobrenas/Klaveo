@@ -1,10 +1,15 @@
 // Visor zero-knowledge de envios efimeros (/send/:id#<clave>): descifrado exclusivo en el navegador
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Check, Clock, Copy, ShieldCheck } from "lucide-react";
-import { base64UrlToBytes, decryptJson, importSymmetricKey } from "@klaveo/crypto";
+import {
+  base64UrlToBytes,
+  buildCipherAad,
+  decryptJson,
+  importSymmetricKey,
+  zeroize,
+} from "@klaveo/crypto";
 import type { Locale } from "@klaveo/shared";
 import {
-  AuthSmokeBackdrop,
   Banner,
   Button,
   KlaveoLogo,
@@ -75,10 +80,19 @@ export const SendViewer: React.FC<SendViewerProps> = ({
           remainingAccesses: number;
           expiresAt: string;
         };
-        const aesKey = await importSymmetricKey(base64UrlToBytes(keyFragment), false);
+        const rawKeyBytes = base64UrlToBytes(keyFragment);
+        let aesKey: CryptoKey;
+        try {
+          aesKey = await importSymmetricKey(rawKeyBytes, false);
+        } finally {
+          zeroize(rawKeyBytes);
+        }
         const decrypted = await decryptJson<{ title: string; secretText: string }>(
           aesKey,
           raw.dataEnc,
+          buildCipherAad({ purpose: "klaveo-send-v1" }),
+        ).catch(() =>
+          decryptJson<{ title: string; secretText: string }>(aesKey, raw.dataEnc),
         );
         if (active) {
           setPayload({
@@ -110,18 +124,16 @@ export const SendViewer: React.FC<SendViewerProps> = ({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden klaveo-ambient px-4 py-10">
-      <AuthSmokeBackdrop theme={theme} />
-
-      <div className="relative z-10 mb-5 flex w-full max-w-lg items-center justify-between gap-2 rounded-panel border border-border klaveo-glass px-3 py-2 shadow-panel">
-        <KlaveoLogo size={22} showWordmark />
+    <div className="flex min-h-screen flex-col items-center justify-center bg-bg px-4 py-10">
+      <div className="mb-5 flex w-full max-w-lg items-center justify-between gap-2">
+        <KlaveoLogo size={24} showWordmark />
         <div className="flex items-center gap-1.5">
           <LocaleToggle locale={locale} onChange={onLocaleChange} />
           <ThemeToggle theme={theme} onChange={onThemeChange} locale={locale} compact />
         </div>
       </div>
 
-      <div className="relative z-10 w-full max-w-lg rounded-panel border border-border klaveo-glass p-7 shadow-elevated">
+      <div className="w-full max-w-lg rounded-panel border border-border bg-surface p-6 shadow-panel">
         <div className="mb-4 flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-raised px-2.5 py-0.5 text-caption text-accent">
             <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />

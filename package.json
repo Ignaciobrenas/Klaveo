@@ -22,7 +22,8 @@
     "db:migrate": "pnpm --filter @klaveo/api db:migrate",
     "ext:zip:chrome": "pnpm --filter @klaveo/extension zip:chrome",
     "ext:zip:firefox": "pnpm --filter @klaveo/extension zip:firefox",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:extension": "playwright test -c playwright.extension.config.ts"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.8.0",

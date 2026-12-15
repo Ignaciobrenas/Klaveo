@@ -6,7 +6,6 @@ import { type Locale, translate } from "@klaveo/shared";
 import {
   AnimatedPadlock,
   AnimatedTabs,
-  AuthSmokeBackdrop,
   Banner,
   Button,
   Input,
@@ -79,49 +78,50 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden klaveo-ambient px-4 py-10">
-      <AuthSmokeBackdrop theme={theme} />
-
-      {/* Barra superior discreta con selector de tema e idioma */}
-      <div className="relative z-10 mb-5 flex w-full max-w-[432px] items-center justify-between gap-2 rounded-panel border border-border klaveo-glass px-3 py-2 shadow-panel">
+    <div className="flex min-h-screen flex-col bg-bg text-text">
+      {/* Barra superior minima estilo Bitwarden */}
+      <header className="flex items-center justify-end gap-2 px-6 py-4">
         <LocaleToggle locale={locale} onChange={onLocaleChange} />
         <ThemeToggle theme={theme} onChange={onThemeChange} locale={locale} compact />
-      </div>
+      </header>
 
-      <motion.div
-        initial={{ opacity: 0, y: 12, scale: 0.985 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
-        className="relative z-10 w-full max-w-[432px] overflow-hidden rounded-panel border border-border klaveo-glass p-7 shadow-elevated"
-      >
-        {loading && (
-          <div className="absolute inset-x-0 top-0">
-            <IndeterminateBar
-              label={locale === "en" ? "Deriving Argon2id keys" : "Derivando claves Argon2id"}
-              className="h-1 w-full rounded-none bg-transparent"
-            />
-          </div>
-        )}
-        <div className="mb-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <VaultSafeDial state={loading ? "unlocking" : "locked"} size={48} />
-            <KlaveoLogo size={24} showWordmark />
-          </div>
+      <main className="flex flex-1 flex-col items-center justify-center px-4 pb-12">
+        {/* Marca centrada sobre la tarjeta (estructura exacta de Bitwarden Web Vault) */}
+        <div className="mb-6 flex flex-col items-center gap-2">
+          <KlaveoLogo size={32} showWordmark />
           {mode === "unlock" && (
-            <span className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-raised px-2.5 py-0.5 text-caption">
-              <AnimatedPadlock locked size={14} />
+            <span className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface px-2.5 py-0.5 text-caption">
+              <AnimatedPadlock locked size={13} />
               {t("auth.lockedBadge")}
             </span>
           )}
         </div>
 
-        <h1 className="text-title text-text">
-          {mode === "register"
-            ? t("auth.registerTitle")
-            : mode === "unlock"
-              ? t("auth.unlockTitle")
-              : t("auth.loginTitle")}
-        </h1>
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          className="relative w-full max-w-[400px] overflow-hidden rounded-panel border border-border bg-surface p-6 shadow-panel"
+        >
+          {loading && (
+            <div className="absolute inset-x-0 top-0">
+              <IndeterminateBar
+                label={locale === "en" ? "Deriving Argon2id keys" : "Derivando claves Argon2id"}
+                className="h-1 w-full rounded-none bg-transparent"
+              />
+            </div>
+          )}
+
+          <div className="mb-1 flex items-center justify-between gap-3">
+            <h1 className="text-[20px] font-semibold tracking-tight text-text">
+              {mode === "register"
+                ? t("auth.registerTitle")
+                : mode === "unlock"
+                  ? t("auth.unlockTitle")
+                  : t("auth.loginTitle")}
+            </h1>
+            <VaultSafeDial state={loading ? "unlocking" : "locked"} size={48} />
+          </div>
 
         {mode === "unlock" && lockedEmail && (
           <p className="mt-1 text-[13px] text-muted">{lockedEmail}</p>
@@ -262,7 +262,17 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
             </span>
           )}
         </div>
-      </motion.div>
+
+        </motion.div>
+
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-[11px] text-muted">
+          <span>Argon2id · 64 MiB</span>
+          <span>·</span>
+          <span>AES-256-GCM v2</span>
+          <span>·</span>
+          <span>Zero-Knowledge</span>
+        </div>
+      </main>
     </div>
   );
 };

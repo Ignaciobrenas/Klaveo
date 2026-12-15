@@ -14,41 +14,74 @@ export interface JwtPayload {
 }
 
 /**
- * Re-hashea en servidor el hash de autenticacion enviado por el cliente usando Argon2id y sal propia.
+ * Re-hashea en servidor el hash de autenticacion enviado por el cliente usando Argon2id parametrizado (v2) y sal propia.
  * El servidor nunca recibe la contraseña maestra en claro.
  */
 export async function hashServerAuthHash(clientAuthHash: string): Promise<string> {
+  const memorySize = 32768;
+  const iterations = 2;
+  const parallelism = 1;
   const salt = crypto.randomBytes(16);
   const hashHex = await argon2id({
     password: clientAuthHash,
     salt,
-    parallelism: 1,
-    iterations: 2,
-    memorySize: 16384,
+    parallelism,
+    iterations,
+    memorySize,
     hashLength: 32,
     outputType: "hex",
   });
-  return `v1$${salt.toString("base64url")}$${hashHex}`;
+  return `v2$m=${memorySize},t=${iterations},p=${parallelism}$${salt.toString("base64url")}$${hashHex}`;
 }
 
 /**
- * Verifica el hash de autenticacion en tiempo constante.
+ * Verifica el hash de autenticacion en tiempo constante (compatible con formatos v1 y v2 parametrizado).
  */
 export async function verifyServerAuthHash(
   clientAuthHash: string,
   storedEncoded: string,
 ): Promise<boolean> {
   const parts = storedEncoded.split("$");
-  if (parts.length !== 3 || parts[0] !== "v1") return false;
-  const salt = Buffer.from(parts[1]!, "base64url");
-  const expected = Buffer.from(parts[2]!, "hex");
+  let memorySize = 16384;
+  let iterations = 2;
+  let parallelism = 1;
+  let saltB64 = "";
+  let expectedHex = "";
+
+  if (parts.length === 3 && parts[0] === "v1") {
+    saltB64 = parts[1]!;
+    expectedHex = parts[2]!;
+  } else if (parts.length === 4 && parts[0] === "v2") {
+    const match = /^m=(\d+),t=(\d+),p=(\d+)$/.exec(parts[1]!);
+    if (!match) return false;
+    memorySize = Number(match[1]);
+    iterations = Number(match[2]);
+    parallelism = Number(match[3]);
+    if (
+      memorySize < 8192 ||
+      memorySize > 262144 ||
+      iterations < 1 ||
+      iterations > 16 ||
+      parallelism < 1 ||
+      parallelism > 8
+    ) {
+      return false;
+    }
+    saltB64 = parts[2]!;
+    expectedHex = parts[3]!;
+  } else {
+    return false;
+  }
+
+  const salt = Buffer.from(saltB64, "base64url");
+  const expected = Buffer.from(expectedHex, "hex");
 
   const actualHex = await argon2id({
     password: clientAuthHash,
     salt,
-    parallelism: 1,
-    iterations: 2,
-    memorySize: 16384,
+    parallelism,
+    iterations,
+    memorySize,
     hashLength: 32,
     outputType: "hex",
   });
@@ -122,6 +155,12 @@ export function verifyAccessToken(token: string, secret: string): JwtPayload | n
   }
 
   try {
+    const parsedHeader = JSON.parse(
+      Buffer.from(header, "base64url").toString("utf8"),
+    ) as { alg?: string; typ?: string };
+    if (parsedHeader.alg !== "HS256" || (parsedHeader.typ && parsedHeader.typ !== "JWT")) {
+      return null;
+    }
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as JwtPayload;
     if (typeof parsed.exp !== "number" || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
@@ -212,10 +251,21 @@ export async function assertSafeOutboundUrl(rawUrl: string): Promise<URL> {
  */
 export class SlidingWindowRateLimiter {
   private hits = new Map<string, number[]>();
+  private readonly maxBuckets = 2000;
 
   public check(key: string, maxRequests: number, windowMs: number): boolean {
     const now = Date.now();
     const cutoff = now - windowMs;
+    if (this.hits.size >= this.maxBuckets) {
+      for (const [bucketKey, timestamps] of this.hits) {
+        const active = timestamps.filter((t) => t > cutoff);
+        if (active.length === 0) {
+          this.hits.delete(bucketKey);
+        } else {
+          this.hits.set(bucketKey, active);
+        }
+      }
+    }
     const list = (this.hits.get(key) ?? []).filter((t) => t > cutoff);
     if (list.length >= maxRequests) {
       this.hits.set(key, list);

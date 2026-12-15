@@ -30,3 +30,7 @@ Thumbs.db
 *.log
 npm-debug.log*
 pnpm-debug.log*
+
+# Repositorios Bitwarden clonados localmente
+bitwarden-server/
+bitwarden-clients/

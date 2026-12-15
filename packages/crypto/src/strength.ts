@@ -2,6 +2,7 @@
 import { zxcvbn, zxcvbnOptions } from "@zxcvbn-ts/core";
 import * as zxcvbnCommon from "@zxcvbn-ts/language-common";
 import { bytesToHex, getWebCrypto, toArrayBuffer, utf8ToBytes } from "./encoding.js";
+import { zeroize } from "./memory.js";
 
 // Inicializacion unica del diccionario comun en memoria local del cliente
 zxcvbnOptions.setOptions({
@@ -81,12 +82,16 @@ export async function buildHibpKAnonymityHash(
   password: string,
 ): Promise<{ prefix: string; suffix: string }> {
   const data = utf8ToBytes(password);
-  const digest = await getWebCrypto().subtle.digest("SHA-1", toArrayBuffer(data));
-  const fullHex = bytesToHex(new Uint8Array(digest)).toUpperCase();
-  return {
-    prefix: fullHex.slice(0, 5),
-    suffix: fullHex.slice(5),
-  };
+  try {
+    const digest = await getWebCrypto().subtle.digest("SHA-1", toArrayBuffer(data));
+    const fullHex = bytesToHex(new Uint8Array(digest)).toUpperCase();
+    return {
+      prefix: fullHex.slice(0, 5),
+      suffix: fullHex.slice(5),
+    };
+  } finally {
+    zeroize(data);
+  }
 }
 
 /**

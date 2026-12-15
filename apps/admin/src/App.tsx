@@ -361,25 +361,35 @@ function AdminConsoleInner() {
     );
   }
 
+  const activeAdminNav = nav.find((n) => n.id === tab) ?? nav[0]!;
+  const adminInitials = (adminSession.email.slice(0, 2) || "AD").toUpperCase();
+
   return (
-    <div className="klaveo-ambient flex h-screen w-screen overflow-hidden bg-bg text-text">
-      <aside className="flex w-[252px] shrink-0 flex-col border-r border-border bg-surface/95">
-        <div className="flex h-14 items-center justify-between border-b border-border px-4">
-          <KlaveoLogo size={22} showWordmark />
-          <Badge variant="primary">{t("admin.badge")}</Badge>
+    <div className="flex h-screen w-screen overflow-hidden bg-[#15271F] text-text">
+      {/* Barra lateral fija estilo Bitwarden Admin Console */}
+      <aside className="flex w-[244px] shrink-0 flex-col bg-[#15271F] text-[#E4EEE8]">
+        <div className="flex h-14 items-center justify-between border-b border-[#264236] px-4">
+          <KlaveoLogo
+            size={24}
+            showWordmark
+            wordmarkClassName="text-[#FFFFFF] font-semibold tracking-tight text-[17px]"
+          />
+          <span className="rounded bg-[#1B3228] border border-[#264236] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-[#7CCBA2]">
+            ADMIN
+          </span>
         </div>
 
-        <div className="border-b border-border px-4 py-3">
+        <div className="border-b border-[#264236] px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="truncate text-[13px] font-medium text-text">{adminSession.orgName}</div>
+            <div className="truncate text-[13px] font-medium text-[#E4EEE8]">{adminSession.orgName}</div>
             <Badge variant={adminSession.connected ? "primary" : "info"}>
               {adminSession.connected ? "API" : "Local"}
             </Badge>
           </div>
-          <div className="truncate text-caption">{adminSession.email}</div>
+          <div className="truncate text-[11.5px] text-[#93AB9D]">{adminSession.email}</div>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1 p-2.5" aria-label={t("admin.badge")}>
+        <nav className="flex flex-1 flex-col gap-0.5 p-2 overflow-y-auto" aria-label={t("admin.badge")}>
           {nav.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -390,57 +400,74 @@ function AdminConsoleInner() {
                 onClick={() => handleSelectTab(item.id)}
                 onMouseEnter={() => setHoveredNav(item.id)}
                 onMouseLeave={() => setHoveredNav(null)}
-                className={`relative flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
+                className={`flex h-9 items-center gap-2.5 rounded-control px-3 text-[13px] transition-colors cursor-pointer ${
                   active
-                    ? "text-text font-medium"
-                    : "text-muted hover:bg-raised/60 hover:text-text"
+                    ? "bg-[#2E8B62] text-[#FFFFFF] font-medium"
+                    : "text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFFFFF]"
                 }`}
               >
-                {active && (
-                  <motion.span
-                    layoutId="admin-nav-pill"
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-control bg-raised border border-border/80"
-                    aria-hidden="true"
-                  />
-                )}
                 <Icon
-                  className="relative z-10 h-4 w-4 shrink-0"
-                  strokeWidth={1.5}
+                  className="h-4 w-4 shrink-0"
+                  strokeWidth={1.6}
                   animate={hoveredNav === item.id}
                 />
-                <span className="relative z-10">{item.label}</span>
+                <span>{item.label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="border-t border-border p-3 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-1.5">
-            <LocaleToggle locale={locale} onChange={setLocale} />
-            <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
-          </div>
+        <div className="border-t border-[#264236] p-2.5 flex flex-col gap-2">
           <button
             type="button"
             onClick={() => setAdminSession(null)}
-            className="flex h-8 items-center gap-2 rounded-control px-2 text-[12px] text-muted hover:bg-raised hover:text-danger cursor-pointer"
+            className="flex h-9 items-center gap-2.5 rounded-control px-2.5 text-[13px] text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#E0675F] cursor-pointer"
           >
-            <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <LogOut className="h-4 w-4" strokeWidth={1.5} />
             <span>{t("auth.signOut")}</span>
           </button>
-          <div className="text-caption">{t("admin.zeroKnowledgeFooter")}</div>
+          <div className="px-2 text-[11px] text-[#93AB9D]">{t("admin.zeroKnowledgeFooter")}</div>
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto p-6">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-          <AnimatePresence mode="wait">
-          {tab === "overview" && (
-            <AnimatedPage key="admin-overview" className="flex flex-col gap-6">
-              <header>
-                <h1 className="text-title text-text">{t("admin.overviewTitle")}</h1>
-                <p className="mt-1 text-caption">{t("admin.overviewSubtitle")}</p>
-              </header>
+      {/* Marco principal redondeado estilo Bitwarden */}
+      <div className="flex flex-1 flex-col overflow-hidden bg-bg lg:mt-2 lg:rounded-tl-[14px] lg:border-l lg:border-t lg:border-border">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="truncate text-[17px] font-semibold tracking-tight text-text">
+              {activeAdminNav.label}
+            </h1>
+            <Badge variant="neutral">{adminSession.orgName}</Badge>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="compact" variant="secondary" onClick={handleExportEventsCsv}>
+              <Download className="h-3.5 w-3.5" strokeWidth={1.6} />
+              CSV
+            </Button>
+            <Button size="compact" onClick={() => setInviteOpen(true)}>
+              <UserPlus className="h-3.5 w-3.5" strokeWidth={1.6} />
+              {t("admin.sendInvite")}
+            </Button>
+            <LocaleToggle locale={locale} onChange={setLocale} />
+            <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
+            <span
+              title={adminSession.email}
+              className="hidden sm:flex h-7 w-7 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-white"
+            >
+              {adminInitials}
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto p-6">
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+            <AnimatePresence mode="wait">
+            {tab === "overview" && (
+              <AnimatedPage key="admin-overview" className="flex flex-col gap-6">
+                <header>
+                  <h2 className="text-[18px] font-semibold text-text">{t("admin.overviewTitle")}</h2>
+                  <p className="mt-1 text-caption">{t("admin.overviewSubtitle")}</p>
+                </header>
 
               {missing2faCount > 0 && (
                 <Banner
@@ -894,8 +921,9 @@ function AdminConsoleInner() {
             </AnimatedPage>
           )}
           </AnimatePresence>
-        </div>
-      </main>
+          </div>
+        </main>
+      </div>
 
       <Dialog
         open={inviteOpen}

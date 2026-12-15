@@ -2,10 +2,13 @@
 import {
   base32ToBytes,
   bytesToBase32,
+  constantTimeEqual,
   getWebCrypto,
   randomBytes,
   toArrayBuffer,
+  utf8ToBytes,
 } from "./encoding.js";
+import { zeroize } from "./memory.js";
 
 export type TotpAlgorithm = "SHA-1" | "SHA-256" | "SHA-512";
 
@@ -103,15 +106,22 @@ export async function generateTotp(
   const algorithm = options.algorithm ?? "SHA-1";
   const timestampSec = Math.floor((options.timestampMs ?? Date.now()) / 1000);
   const counter = BigInt(Math.floor(timestampSec / period));
-  const secretBytes =
-    typeof options.secret === "string" ? base32ToBytes(options.secret) : options.secret;
+  const isStringSecret = typeof options.secret === "string";
+  const secretBytes = isStringSecret ? base32ToBytes(options.secret as string) : (options.secret as Uint8Array);
 
-  const code = await generateHotp({
-    secretBytes,
-    counter,
-    algorithm,
-    digits,
-  });
+  let code: string;
+  try {
+    code = await generateHotp({
+      secretBytes,
+      counter,
+      algorithm,
+      digits,
+    });
+  } finally {
+    if (isStringSecret) {
+      zeroize(secretBytes);
+    }
+  }
 
   const elapsed = ((timestampSec % period) + period) % period;
   const remainingSeconds = period - elapsed;
@@ -131,16 +141,27 @@ export async function verifyTotp(
   const windowSteps = options.window ?? 1;
   const baseMs = options.timestampMs ?? Date.now();
 
-  for (let step = -windowSteps; step <= windowSteps; step++) {
-    const { code } = await generateTotp({
-      ...options,
-      timestampMs: baseMs + step * period * 1000,
-    });
-    if (code === cleanToken) {
-      return true;
+  const cleanTokenBytes = utf8ToBytes(cleanToken);
+  let matched = false;
+  try {
+    for (let step = -windowSteps; step <= windowSteps; step++) {
+      const { code } = await generateTotp({
+        ...options,
+        timestampMs: baseMs + step * period * 1000,
+      });
+      const codeBytes = utf8ToBytes(code);
+      try {
+        if (constantTimeEqual(codeBytes, cleanTokenBytes)) {
+          matched = true;
+        }
+      } finally {
+        zeroize(codeBytes);
+      }
     }
+    return matched;
+  } finally {
+    zeroize(cleanTokenBytes);
   }
-  return false;
 }
 
 /**
