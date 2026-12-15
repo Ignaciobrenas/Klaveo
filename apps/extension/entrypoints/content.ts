@@ -20,6 +20,9 @@ let clipboardClearTimerId: number | null = null;
 let lastCopiedValue: string | null = null;
 let lastFocusedInput: HTMLInputElement | null = null;
 
+const KLAVEO_BADGE_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#0F1D17" stroke="#2E8B62" stroke-width="1.5"/><path d="M8 6.5V17.5M9.5 12.2L16.5 6.5M11.2 11.4L16.8 17.5" stroke="#FFD400" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 function showInlineToast(message: string): void {
   const existing = document.getElementById("klaveo-inline-toast");
   if (existing) existing.remove();
@@ -27,14 +30,19 @@ function showInlineToast(message: string): void {
   const host = document.createElement("div");
   host.id = "klaveo-inline-toast";
   host.style.cssText =
-    "position:fixed;bottom:16px;right:16px;z-index:2147483647;font-family:system-ui,-apple-system,sans-serif;";
+    "position:fixed;bottom:16px;right:16px;z-index:2147483647;font-family:'IBM Plex Sans',system-ui,-apple-system,sans-serif;";
   const shadow = host.attachShadow({ mode: "open" });
   const box = document.createElement("div");
   box.setAttribute("role", "status");
   box.setAttribute("aria-live", "polite");
-  box.textContent = message;
   box.style.cssText =
-    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-left:3px solid #2E8B62;border-radius:8px;padding:10px 14px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.35);max-width:340px;";
+    "display:flex;align-items:center;gap:9px;background:#0F1D17;color:#E4EEE8;border:1px solid #2B4D3E;border-left:3px solid #FFD400;border-radius:10px;padding:10px 14px;font-size:12.5px;box-shadow:0 10px 28px rgba(0,0,0,.45);max-width:356px;";
+  const iconWrap = document.createElement("span");
+  iconWrap.style.cssText = "display:inline-flex;flex-shrink:0;";
+  iconWrap.innerHTML = KLAVEO_BADGE_SVG;
+  const textSpan = document.createElement("span");
+  textSpan.textContent = message;
+  box.append(iconWrap, textSpan);
   shadow.appendChild(box);
   document.documentElement.appendChild(host);
   window.setTimeout(() => host.remove(), 3400);
@@ -86,14 +94,21 @@ function showSaveOrUpdateBanner(params: {
 
   const container = document.createElement("div");
   container.style.cssText =
-    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-top:3px solid #2E8B62;border-radius:10px;padding:14px 16px;width:324px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.4);";
+    "background:#0F1D17;color:#E4EEE8;border:1px solid #2B4D3E;border-top:2px solid #FFD400;border-radius:12px;padding:14px 16px;width:340px;font-family:'IBM Plex Sans',system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 14px 36px rgba(0,0,0,.5);";
+
+  const head = document.createElement("div");
+  head.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:6px;";
+  const crest = document.createElement("span");
+  crest.style.cssText = "display:inline-flex;flex-shrink:0;";
+  crest.innerHTML = KLAVEO_BADGE_SVG;
 
   const title = document.createElement("div");
   title.textContent =
     params.mode === "update"
       ? "¿Actualizar contraseña en Klaveo?"
       : "¿Guardar este acceso en Klaveo?";
-  title.style.cssText = "font-weight:600;margin-bottom:4px;font-size:13px;";
+  title.style.cssText = "font-weight:600;font-size:13px;letter-spacing:-0.01em;";
+  head.append(crest, title);
 
   const desc = document.createElement("div");
   desc.textContent =
@@ -101,16 +116,37 @@ function showSaveOrUpdateBanner(params: {
       ? `Se detectó una nueva contraseña para ${params.username} (${params.entryName ?? ""}).`
       : `Usuario: ${params.username}`;
   desc.style.cssText =
-    "color:#93AB9D;margin-bottom:12px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+    "color:#93AB9D;margin-bottom:12px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:22px;";
 
   const actions = document.createElement("div");
-  actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
+  actions.style.cssText = "display:flex;gap:6px;justify-content:space-between;align-items:center;";
+
+  const neverBtn = document.createElement("button");
+  neverBtn.type = "button";
+  neverBtn.textContent = "Nunca aquí";
+  neverBtn.style.cssText =
+    "background:transparent;color:#93AB9D;border:none;border-radius:6px;padding:5px 6px;cursor:pointer;font-size:11.5px;text-decoration:underline;";
+  neverBtn.addEventListener("click", async () => {
+    host.remove();
+    try {
+      await browser.runtime.sendMessage({
+        type: "ADD_EXCLUDED_DOMAIN",
+        domainOrUrl: params.url,
+      } satisfies ExtensionMessage);
+      showInlineToast("Sitio añadido a la lista de exclusión de Klaveo.");
+    } catch {
+      // Ignorar
+    }
+  });
+
+  const rightBtns = document.createElement("div");
+  rightBtns.style.cssText = "display:flex;gap:6px;";
 
   const dismissBtn = document.createElement("button");
   dismissBtn.type = "button";
   dismissBtn.textContent = "Ahora no";
   dismissBtn.style.cssText =
-    "background:#1B3228;color:#E4EEE8;border:1px solid #264236;border-radius:8px;padding:6px 11px;cursor:pointer;font-size:12px;";
+    "background:#15271F;color:#E4EEE8;border:1px solid #2B4D3E;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:12px;";
   dismissBtn.addEventListener("click", async () => {
     host.remove();
     try {
@@ -124,7 +160,7 @@ function showSaveOrUpdateBanner(params: {
   saveBtn.type = "button";
   saveBtn.textContent = params.mode === "update" ? "Actualizar" : "Guardar";
   saveBtn.style.cssText =
-    "background:#2E8B62;color:#FFFFFF;border:none;border-radius:8px;padding:6px 13px;cursor:pointer;font-size:12px;font-weight:600;";
+    "background:#2E8B62;color:#FFFFFF;border:1px solid #3AA676;border-radius:8px;padding:6px 13px;cursor:pointer;font-size:12px;font-weight:600;";
   saveBtn.addEventListener("click", async () => {
     try {
       await browser.runtime.sendMessage({
@@ -145,8 +181,9 @@ function showSaveOrUpdateBanner(params: {
     }
   });
 
-  actions.append(dismissBtn, saveBtn);
-  container.append(title, desc, actions);
+  rightBtns.append(dismissBtn, saveBtn);
+  actions.append(neverBtn, rightBtns);
+  container.append(head, desc, actions);
   shadow.appendChild(container);
   document.documentElement.appendChild(host);
 }
@@ -217,16 +254,18 @@ async function openInlineAutofillPopover(
 
   const panel = document.createElement("div");
   panel.style.cssText =
-    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-radius:10px;padding:6px;width:292px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45);";
+    "background:#0F1D17;color:#E4EEE8;border:1px solid #2B4D3E;border-top:2px solid #FFD400;border-radius:12px;padding:6px;width:300px;font-family:'IBM Plex Sans',system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 14px 36px rgba(0,0,0,.55);";
 
   const header = document.createElement("div");
   header.style.cssText =
-    "display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;color:#7CCBA2;padding:4px 8px 6px;border-bottom:1px solid #264236;margin-bottom:4px;";
+    "display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;color:#E4EEE8;padding:4px 8px 7px;border-bottom:1px solid #233D32;margin-bottom:4px;";
   const headerLeft = document.createElement("span");
-  headerLeft.textContent = kind === "totp" ? "Klaveo · 2FA" : "Klaveo";
+  headerLeft.style.cssText = "display:inline-flex;align-items:center;gap:6px;";
+  headerLeft.innerHTML = `${KLAVEO_BADGE_SVG}<span>${kind === "totp" ? "Klaveo · 2FA" : "Klaveo"}</span>`;
   const headerRight = document.createElement("span");
   headerRight.textContent = kind === "totp" ? "Ctrl+Shift+9" : "Ctrl+Shift+L";
-  headerRight.style.cssText = "color:#93AB9D;font-weight:400;font-family:monospace;font-size:10px;";
+  headerRight.style.cssText =
+    "color:#93AB9D;background:#15271F;border:1px solid #264236;border-radius:4px;padding:1px 5px;font-weight:500;font-family:monospace;font-size:10px;";
   header.append(headerLeft, headerRight);
   panel.appendChild(header);
 
@@ -350,6 +389,14 @@ async function openInlineAutofillPopover(
     panel.appendChild(genBtn);
   }
 
+  if (buttons.length > 0) {
+    const kbdFooter = document.createElement("div");
+    kbdFooter.textContent = "↑↓ Navegar · ↵ Rellenar · Esc Cerrar";
+    kbdFooter.style.cssText =
+      "border-top:1px solid #233D32;margin-top:4px;padding:5px 8px 2px;font-size:10px;color:#7E998B;font-family:monospace;letter-spacing:0.02em;";
+    panel.appendChild(kbdFooter);
+  }
+
   shadow.appendChild(panel);
   document.documentElement.appendChild(host);
   activeInlinePopover = host;
@@ -391,9 +438,8 @@ function attachInlineTrigger(input: HTMLInputElement, kind: "login" | "totp"): v
   btn.title = kind === "totp" ? "Rellenar código 2FA con Klaveo" : "Rellenar con Klaveo";
   btn.setAttribute("aria-label", btn.title);
   btn.style.cssText =
-    "display:none;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:1px solid #2E8B62;background:#15271F;color:#7CCBA2;cursor:pointer;padding:0;";
-  btn.innerHTML =
-    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>';
+    "display:none;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:1px solid #2E8B62;background:#0F1D17;color:#FFD400;cursor:pointer;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.35);";
+  btn.innerHTML = KLAVEO_BADGE_SVG;
 
   const positionTrigger = () => {
     if (!input.isConnected || document.activeElement !== input) {
