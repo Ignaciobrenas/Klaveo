@@ -442,23 +442,27 @@ function OptionsApp() {
                       }}
                     />
                   </div>
-                  <Button
-                    size="compact"
-                    variant="secondary"
-                    loading={testingConn}
-                    onClick={() => void handleTestConnection()}
-                  >
-                    <Wifi className="h-3.5 w-3.5" strokeWidth={1.6} />
-                    {isEn ? "Test" : "Probar"}
-                  </Button>
-                  <Button
-                    size="compact"
-                    disabled={!urlChanged}
-                    onClick={() => void handleSaveServerUrl()}
-                  >
-                    <Check className="h-3.5 w-3.5" strokeWidth={1.8} />
-                    {isEn ? "Save URL" : "Guardar URL"}
-                  </Button>
+                  <div className="flex w-full sm:w-auto items-center gap-2">
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      loading={testingConn}
+                      onClick={() => void handleTestConnection()}
+                      className="flex-1 sm:flex-none"
+                    >
+                      <Wifi className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      {isEn ? "Test" : "Probar"}
+                    </Button>
+                    <Button
+                      size="compact"
+                      disabled={!urlChanged}
+                      onClick={() => void handleSaveServerUrl()}
+                      className="flex-1 sm:flex-none"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      {isEn ? "Save URL" : "Guardar URL"}
+                    </Button>
+                  </div>
                 </div>
                 {connResult && (
                   <div className={`text-[12px] font-medium ${connResult.ok ? "text-accent" : "text-danger"}`}>

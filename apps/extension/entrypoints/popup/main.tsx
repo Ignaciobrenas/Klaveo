@@ -1697,7 +1697,7 @@ function PopupApp() {
           role="status"
           className={`flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12px] ${
             feedback.variant === "danger"
-              ? "bg-danger/10 text-danger"
+              ? "klaveo-alert-danger text-danger"
               : "bg-raised text-accent"
           }`}
         >
@@ -1822,13 +1822,13 @@ function PopupApp() {
               </div>
 
               {selectedHealthWarnings.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-[11.5px] text-warning">
+                <div className="klaveo-alert-warning flex flex-wrap items-center gap-1.5 rounded-card border px-3 py-2 text-[11.5px] text-warning">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
                   <span>{isEn ? "Security notice:" : "Aviso de seguridad:"}</span>
                   {selectedHealthWarnings.map((w) => (
                     <span
                       key={w}
-                      className="rounded-pill border border-warning/40 px-2 py-0.5 text-[10.5px] font-semibold"
+                      className="rounded-pill border border-warning px-2 py-0.5 text-[10.5px] font-semibold"
                     >
                       {w}
                     </span>
@@ -2163,7 +2163,7 @@ function PopupApp() {
                 )}
 
               {confirmDelete ? (
-                <div className="rounded-panel border border-danger/50 bg-danger/10 p-3 flex flex-col gap-2">
+                <div className="klaveo-alert-danger rounded-panel border p-3 flex flex-col gap-2">
                   <div className="text-[12px] font-medium text-danger">
                     {isEn
                       ? "Delete this item permanently from the extension?"
@@ -2180,6 +2180,7 @@ function PopupApp() {
                     <Button
                       variant="danger"
                       size="compact"
+                      className="klaveo-btn-danger"
                       onClick={async () => {
                         await browser.runtime.sendMessage({
                           type: "DELETE_ENTRY",
@@ -2200,7 +2201,7 @@ function PopupApp() {
                 <Button
                   variant="danger"
                   size="compact"
-                  className="w-full"
+                  className="klaveo-btn-danger w-full"
                   onClick={() => setConfirmDelete(true)}
                 >
                   <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
@@ -2220,8 +2221,8 @@ function PopupApp() {
                     onClick={() => setHealthOnly((v) => !v)}
                     className={`flex items-center justify-between gap-2 rounded-card border px-3 py-2 text-left text-[12px] transition-colors cursor-pointer ${
                       healthOnly
-                        ? "border-warning bg-warning/15 text-warning font-semibold"
-                        : "border-warning/35 bg-surface text-text hover:bg-raised/60"
+                        ? "klaveo-alert-warning-active text-warning font-semibold"
+                        : "klaveo-alert-warning text-text"
                     }`}
                   >
                     <span className="inline-flex min-w-0 items-center gap-2">
@@ -2245,12 +2246,12 @@ function PopupApp() {
                     <span className="font-mono text-[10px]">{matches.length}</span>
                   </div>
                   {matches.length === 0 ? (
-                    <div className="flex items-center justify-between rounded-card border border-border bg-surface px-3 py-2.5 text-[12px] text-muted">
-                      <span>{t("ext.noSiteMatches")}</span>
+                    <div className="flex items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2.5 text-[12px] text-muted">
+                      <span className="min-w-0 leading-snug">{t("ext.noSiteMatches")}</span>
                       <button
                         type="button"
                         onClick={openQuickAdd}
-                        className="text-accent font-medium hover:underline cursor-pointer"
+                        className="shrink-0 whitespace-nowrap text-accent font-medium hover:underline cursor-pointer"
                       >
                         + {isEn ? "Add" : "Añadir"}
                       </button>
@@ -2907,7 +2908,7 @@ function PopupApp() {
                           : "Bóveda local cifrada"}
                     </span>
                     {pendingSyncCount > 0 && (
-                      <span className="rounded-pill bg-warning/15 px-2 py-0.5 text-[10px] font-medium text-warning">
+                      <span className="klaveo-alert-warning rounded-pill border px-2 py-0.5 text-[10px] font-medium text-warning">
                         {pendingSyncCount} {isEn ? "pending" : "pendiente(s)"}
                       </span>
                     )}

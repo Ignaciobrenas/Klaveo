@@ -460,10 +460,18 @@ function attachInlineTrigger(input: HTMLInputElement, kind: "login" | "totp"): v
     lastFocusedInput = input;
     positionTrigger();
   });
+  input.addEventListener("input", (e) => {
+    if (e.isTrusted && activeInlinePopover) {
+      closeInlinePopover();
+    }
+  });
   input.addEventListener("blur", () => {
     window.setTimeout(() => {
       if (document.activeElement !== input) {
         btn.style.display = "none";
+        if (activeInlinePopover && document.activeElement !== activeInlinePopover) {
+          closeInlinePopover();
+        }
       }
     }, 150);
   });

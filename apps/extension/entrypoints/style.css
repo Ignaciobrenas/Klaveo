@@ -32,6 +32,37 @@
   color: #e4eee8;
 }
 
+/* Superficies semanticas con color-mix real sobre variables CSS (evita fallback blanco de Tailwind v3) */
+.klaveo-alert-warning {
+  background-color: color-mix(in oklab, var(--warning) 9%, var(--surface));
+  border-color: color-mix(in oklab, var(--warning) 42%, transparent);
+}
+
+.klaveo-alert-warning:hover {
+  background-color: color-mix(in oklab, var(--warning) 14%, var(--surface));
+}
+
+.klaveo-alert-warning-active {
+  background-color: color-mix(in oklab, var(--warning) 18%, var(--surface));
+  border-color: var(--warning);
+}
+
+.klaveo-alert-danger {
+  background-color: color-mix(in oklab, var(--danger) 11%, var(--surface));
+  border-color: color-mix(in oklab, var(--danger) 46%, transparent);
+}
+
+.klaveo-btn-danger {
+  background-color: color-mix(in oklab, var(--danger) 12%, transparent) !important;
+  border-color: color-mix(in oklab, var(--danger) 42%, transparent) !important;
+  color: var(--danger) !important;
+}
+
+.klaveo-btn-danger:hover {
+  background-color: color-mix(in oklab, var(--danger) 20%, transparent) !important;
+  border-color: color-mix(in oklab, var(--danger) 65%, transparent) !important;
+}
+
 /* Sintaxis legible para secretos: letras, digitos (oro) y simbolos (esmeralda) */
 .klaveo-pw-digit {
   color: var(--klaveo-digit-ink);
