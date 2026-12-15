@@ -8,6 +8,13 @@ export interface ExtensionCipherEntry {
   data: DecryptedCipherData;
 }
 
+export interface InlineMatchSummary {
+  id: string;
+  name: string;
+  username: string;
+  hasTotp: boolean;
+}
+
 export type ExtensionMessage =
   | { type: "GET_STATUS" }
   | {
@@ -27,7 +34,16 @@ export type ExtensionMessage =
   | { type: "LOCK_VAULT" }
   | { type: "SIGN_OUT" }
   | { type: "SYNC_VAULT" }
+  | {
+      type: "CREATE_ENTRY";
+      name: string;
+      username: string;
+      password: string;
+      url?: string;
+      totpSecret?: string;
+    }
   | { type: "GET_MATCHES_FOR_URL"; url: string }
+  | { type: "GET_INLINE_MATCHES"; url: string }
   | { type: "GET_ALL_ITEMS" }
   | { type: "FILL_ACTIVE_TAB"; entryId: string }
   | { type: "FILL_ACTIVE_TAB_TOTP"; entryId: string }
