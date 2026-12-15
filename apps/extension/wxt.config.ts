@@ -22,7 +22,32 @@ export default defineConfig({
         48: "icon/48.png",
       },
     },
-    permissions: ["storage", "alarms", "contextMenus", "idle", "tabs", "clipboardWrite"],
+    permissions: [
+      "storage",
+      "alarms",
+      "contextMenus",
+      "idle",
+      "tabs",
+      "clipboardWrite",
+      ...(browser === "firefox" ? [] : ["sidePanel"]),
+    ],
+    ...(browser === "firefox"
+      ? {
+          sidebar_action: {
+            default_panel: "popup.html",
+            default_title: "Klaveo",
+            default_icon: {
+              16: "icon/16.png",
+              32: "icon/32.png",
+              48: "icon/48.png",
+            },
+          },
+        }
+      : {
+          side_panel: {
+            default_path: "popup.html",
+          },
+        }),
     host_permissions: ["http://localhost/*", "http://127.0.0.1/*"],
     optional_host_permissions: ["https://*/*", "http://*/*"],
     content_security_policy: {

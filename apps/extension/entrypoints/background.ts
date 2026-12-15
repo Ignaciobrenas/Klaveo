@@ -45,6 +45,11 @@ import {
   type TestConnectionResponse,
 } from "../lib/messages";
 import {
+  isUrlExcluded,
+  normalizeExcludedDomain,
+  sortEntriesByUsage,
+} from "../lib/domain-utils";
+import {
   type EncryptedPinRecord,
   PIN_MAX_ATTEMPTS,
   unwrapUserKeyWithPin,
@@ -109,6 +114,28 @@ async function getPendingSyncOps(): Promise<PendingSyncOp[]> {
   const stored = await browser.storage.local.get(LOCAL_STORAGE_KEYS.PENDING_SYNC_OPS);
   const raw = stored[LOCAL_STORAGE_KEYS.PENDING_SYNC_OPS];
   return Array.isArray(raw) ? (raw as PendingSyncOp[]) : [];
+}
+
+async function getExcludedDomains(): Promise<string[]> {
+  const stored = await browser.storage.local.get(LOCAL_STORAGE_KEYS.NEVER_SAVE_DOMAINS);
+  const raw = stored[LOCAL_STORAGE_KEYS.NEVER_SAVE_DOMAINS];
+  return Array.isArray(raw) ? (raw as string[]) : [];
+}
+
+async function getLastUsedMap(): Promise<Record<string, number>> {
+  const stored = await browser.storage.local.get(LOCAL_STORAGE_KEYS.LAST_USED_MAP);
+  const raw = stored[LOCAL_STORAGE_KEYS.LAST_USED_MAP];
+  return raw && typeof raw === "object" ? (raw as Record<string, number>) : {};
+}
+
+async function recordEntryUsed(entryId: string): Promise<void> {
+  try {
+    const map = await getLastUsedMap();
+    map[entryId] = Date.now();
+    await browser.storage.local.set({ [LOCAL_STORAGE_KEYS.LAST_USED_MAP]: map });
+  } catch {
+    // No interrumpir autorrelleno por fallo de metrica local
+  }
 }
 
 async function savePendingSyncOps(ops: PendingSyncOp[]): Promise<void> {
@@ -576,10 +603,9 @@ async function flushPendingSyncOps(
 }
 
 /**
- * Solicita al content script el escaneo de codigos QR 2FA en la pestana indicada
- * y guarda las cuentas detectadas cifradas en la boveda real del usuario.
+ * Importa URIs otpauth:// o otpauth-migration:// en la boveda cifrada del usuario.
  */
-async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<CaptureQrResponse> {
+async function importOtpUrisToVault(uris: string[], sourceUrl?: string): Promise<CaptureQrResponse> {
   const sess = await browser.storage.session.get([
     SESSION_STORAGE_KEYS.UNLOCKED,
     SESSION_STORAGE_KEYS.ITEMS,
@@ -587,15 +613,6 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
   if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
     return { ok: false, captured: 0, names: [] };
   }
-
-  const scanAttempt = await sendToTab<{ uris?: string[] }>(tabId, {
-    type: "SCAN_PAGE_QR",
-  });
-  if (!scanAttempt.ok) {
-    return { ok: false, captured: 0, names: [] };
-  }
-
-  const uris = scanAttempt.data?.uris ?? [];
   if (uris.length === 0) {
     return { ok: true, captured: 0, names: [] };
   }
@@ -617,9 +634,9 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
 
   for (const acc of parsedAccounts) {
     let fallbackHost = "Cuenta 2FA";
-    if (tabUrl) {
+    if (sourceUrl) {
       try {
-        fallbackHost = new URL(tabUrl).hostname.replace(/^www\./, "");
+        fallbackHost = new URL(sourceUrl).hostname.replace(/^www\./, "");
       } catch {
         fallbackHost = "Cuenta 2FA";
       }
@@ -631,7 +648,7 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
     const existingIdx = currentItems.findIndex(
       (it) =>
         it.data.login &&
-        ((tabUrl && it.data.login.uris.some((u) => matchUri(u.uri, tabUrl, u.match))) ||
+        ((sourceUrl && it.data.login.uris.some((u) => matchUri(u.uri, sourceUrl, u.match))) ||
           it.data.name.toLowerCase() === cleanIssuer.toLowerCase()),
     );
 
@@ -656,13 +673,13 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
         favorite: false,
         data: {
           name: cleanIssuer,
-          notes: "Código 2FA capturado desde QR de la página",
+          notes: "Código 2FA capturado desde QR en Klaveo",
           customFields: [],
           login: {
             username: cleanAccount || cleanIssuer,
             password: "",
             totpSecret: acc.secret,
-            uris: tabUrl ? [{ uri: tabUrl, match: "domain" }] : [],
+            uris: sourceUrl ? [{ uri: sourceUrl, match: "domain" }] : [],
           },
         },
       };
@@ -673,6 +690,26 @@ async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<Capture
 
   await refreshActiveTabBadge();
   return { ok: true, captured: parsedAccounts.length, names };
+}
+
+/**
+ * Solicita al content script el escaneo de codigos QR 2FA en la pestana indicada
+ * y guarda las cuentas detectadas cifradas en la boveda real del usuario.
+ */
+async function captureQrFromTab(tabId: number, tabUrl?: string): Promise<CaptureQrResponse> {
+  const sess = await browser.storage.session.get(SESSION_STORAGE_KEYS.UNLOCKED);
+  if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+    return { ok: false, captured: 0, names: [] };
+  }
+
+  const scanAttempt = await sendToTab<{ uris?: string[] }>(tabId, {
+    type: "SCAN_PAGE_QR",
+  });
+  if (!scanAttempt.ok) {
+    return { ok: false, captured: 0, names: [] };
+  }
+
+  return importOtpUrisToVault(scanAttempt.data?.uris ?? [], tabUrl);
 }
 
 async function generateAndRecordPassword(): Promise<string> {
@@ -733,6 +770,18 @@ async function registerContextMenus(): Promise<void> {
       contexts: ["editable", "page"],
     });
     browser.contextMenus.create({
+      id: "klaveo-fill-card",
+      parentId: "klaveo-root",
+      title: "Rellenar tarjeta guardada",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-fill-identity",
+      parentId: "klaveo-root",
+      title: "Rellenar identidad guardada",
+      contexts: ["editable", "page"],
+    });
+    browser.contextMenus.create({
       id: "klaveo-sep-1",
       parentId: "klaveo-root",
       type: "separator",
@@ -773,6 +822,18 @@ async function registerContextMenus(): Promise<void> {
       parentId: "klaveo-root",
       title: "Capturar código QR 2FA de la página",
       contexts: ["image", "page"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-sep-3",
+      parentId: "klaveo-root",
+      type: "separator",
+      contexts: ["editable", "page", "image"],
+    });
+    browser.contextMenus.create({
+      id: "klaveo-lock",
+      parentId: "klaveo-root",
+      title: "Bloquear bóveda Klaveo",
+      contexts: ["editable", "page", "image"],
     });
   } catch {
     // Evitar errores de registro duplicado en reinicios rapidos
@@ -883,6 +944,7 @@ export default defineBackground(() => {
         code,
         clipboardClearSeconds: settings.clipboardClearSeconds,
       });
+      await recordEntryUsed(match.id);
       await scheduleAutoLock();
       return;
     }
@@ -899,6 +961,7 @@ export default defineBackground(() => {
         copyTotp: settings.copyTotpAfterAutofill,
         clipboardClearSeconds: settings.clipboardClearSeconds,
       });
+      await recordEntryUsed(match.id);
       await scheduleAutoLock();
     }
   });
@@ -906,6 +969,69 @@ export default defineBackground(() => {
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     if (!tab?.id || !tab.url) return;
     const settings = await getSettings();
+
+    if (info.menuItemId === "klaveo-lock") {
+      await lockVaultNow();
+      await sendToTab(tab.id, {
+        type: "SHOW_TOAST",
+        message: "Bóveda Klaveo bloqueada.",
+      });
+      return;
+    }
+
+    if (info.menuItemId === "klaveo-fill-card" || info.menuItemId === "klaveo-fill-identity") {
+      const [sess, lastUsed] = await Promise.all([
+        browser.storage.session.get([SESSION_STORAGE_KEYS.UNLOCKED, SESSION_STORAGE_KEYS.ITEMS]),
+        getLastUsedMap(),
+      ]);
+      if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+        await sendToTab(tab.id, {
+          type: "SHOW_TOAST",
+          message: "Desbloquea Klaveo desde el icono de la barra para continuar.",
+        });
+        return;
+      }
+      const items = sortEntriesByUsage(
+        (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[],
+        lastUsed,
+      );
+      if (info.menuItemId === "klaveo-fill-card") {
+        const cardEntry = items.find((it) => it.type === "card" && it.data.card);
+        if (!cardEntry?.data.card) {
+          await sendToTab(tab.id, {
+            type: "SHOW_TOAST",
+            message: "No hay tarjetas guardadas en Klaveo.",
+          });
+          return;
+        }
+        await sendToTab(tab.id, {
+          type: "FILL_CARD",
+          cardholderName: cardEntry.data.card.cardholderName,
+          number: cardEntry.data.card.number,
+          expMonth: cardEntry.data.card.expMonth,
+          expYear: cardEntry.data.card.expYear,
+          code: cardEntry.data.card.code,
+        });
+        await recordEntryUsed(cardEntry.id);
+        await scheduleAutoLock();
+        return;
+      }
+      const idEntry = items.find((it) => it.type === "identity" && it.data.identity);
+      if (!idEntry?.data.identity) {
+        await sendToTab(tab.id, {
+          type: "SHOW_TOAST",
+          message: "No hay identidades guardadas en Klaveo.",
+        });
+        return;
+      }
+      await sendToTab(tab.id, {
+        type: "FILL_IDENTITY",
+        identity: idEntry.data.identity,
+      });
+      await recordEntryUsed(idEntry.id);
+      await scheduleAutoLock();
+      return;
+    }
 
     if (info.menuItemId === "klaveo-capture-qr") {
       const sess = await browser.storage.session.get(SESSION_STORAGE_KEYS.UNLOCKED);
@@ -1832,15 +1958,21 @@ export default defineBackground(() => {
             sendResponse({ unlocked: false, enabled: false, matches: [] satisfies InlineMatchSummary[] });
             return;
           }
-          const sess = await browser.storage.session.get([
-            SESSION_STORAGE_KEYS.UNLOCKED,
-            SESSION_STORAGE_KEYS.ITEMS,
+          const [sess, lastUsed] = await Promise.all([
+            browser.storage.session.get([
+              SESSION_STORAGE_KEYS.UNLOCKED,
+              SESSION_STORAGE_KEYS.ITEMS,
+            ]),
+            getLastUsedMap(),
           ]);
           if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
             sendResponse({ unlocked: false, enabled: true, matches: [] satisfies InlineMatchSummary[] });
             return;
           }
-          const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+          const items = sortEntriesByUsage(
+            (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[],
+            lastUsed,
+          );
           const matches: InlineMatchSummary[] = items
             .filter((it) =>
               it.data.login?.uris.some((u) =>
@@ -1902,16 +2034,22 @@ export default defineBackground(() => {
         }
 
         if (message.type === "GET_MATCHES_FOR_URL") {
-          const settings = await getSettings();
-          const sess = await browser.storage.session.get([
-            SESSION_STORAGE_KEYS.UNLOCKED,
-            SESSION_STORAGE_KEYS.ITEMS,
+          const [settings, sess, lastUsed] = await Promise.all([
+            getSettings(),
+            browser.storage.session.get([
+              SESSION_STORAGE_KEYS.UNLOCKED,
+              SESSION_STORAGE_KEYS.ITEMS,
+            ]),
+            getLastUsedMap(),
           ]);
           if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
             sendResponse({ unlocked: false, matches: [], all: [] });
             return;
           }
-          const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+          const items = sortEntriesByUsage(
+            (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[],
+            lastUsed,
+          );
           const matches = items.filter((it) =>
             it.data.login?.uris.some((u) =>
               matchUri(u.uri, message.url, u.match ?? settings.defaultUriMatch),
@@ -1962,6 +2100,9 @@ export default defineBackground(() => {
               copyTotp: settings.copyTotpAfterAutofill,
               clipboardClearSeconds: settings.clipboardClearSeconds,
             });
+            if (res.ok && res.data?.filled) {
+              await recordEntryUsed(entry.id);
+            }
             await scheduleAutoLock();
             if (!res.ok) {
               sendResponse({ ok: false, filled: false, error: res.error } satisfies FillActionResponse);
@@ -1985,6 +2126,9 @@ export default defineBackground(() => {
               expYear: entry.data.card.expYear,
               code: entry.data.card.code,
             });
+            if (res.ok && res.data?.filled) {
+              await recordEntryUsed(entry.id);
+            }
             await scheduleAutoLock();
             if (!res.ok) {
               sendResponse({ ok: false, filled: false, error: res.error } satisfies FillActionResponse);
@@ -2004,6 +2148,9 @@ export default defineBackground(() => {
               type: "FILL_IDENTITY",
               identity: entry.data.identity,
             });
+            if (res.ok && res.data?.filled) {
+              await recordEntryUsed(entry.id);
+            }
             await scheduleAutoLock();
             if (!res.ok) {
               sendResponse({ ok: false, filled: false, error: res.error } satisfies FillActionResponse);
@@ -2061,9 +2208,46 @@ export default defineBackground(() => {
           return;
         }
 
+        if (message.type === "IMPORT_OTP_URIS") {
+          const res = await importOtpUrisToVault(message.uris, message.sourceUrl);
+          await scheduleAutoLock();
+          sendResponse(res);
+          return;
+        }
+
+        if (message.type === "GET_EXCLUDED_DOMAINS") {
+          sendResponse({ domains: await getExcludedDomains() });
+          return;
+        }
+
+        if (message.type === "ADD_EXCLUDED_DOMAIN") {
+          const clean = normalizeExcludedDomain(message.domainOrUrl);
+          if (!clean) {
+            sendResponse({ ok: false, domains: await getExcludedDomains() });
+            return;
+          }
+          const prev = await getExcludedDomains();
+          const next = Array.from(new Set([...prev, clean])).sort();
+          await browser.storage.local.set({ [LOCAL_STORAGE_KEYS.NEVER_SAVE_DOMAINS]: next });
+          await browser.storage.session.set({ [SESSION_STORAGE_KEYS.PENDING_SAVE]: null });
+          sendResponse({ ok: true, domain: clean, domains: next });
+          return;
+        }
+
+        if (message.type === "REMOVE_EXCLUDED_DOMAIN") {
+          const prev = await getExcludedDomains();
+          const next = prev.filter((d) => d !== message.domain);
+          await browser.storage.local.set({ [LOCAL_STORAGE_KEYS.NEVER_SAVE_DOMAINS]: next });
+          sendResponse({ ok: true, domains: next });
+          return;
+        }
+
         if (message.type === "CHECK_LOGIN_SAVE_STATUS") {
-          const settings = await getSettings();
-          if (!settings.offerSaveAndUpdate) {
+          const [settings, excludedDomains] = await Promise.all([
+            getSettings(),
+            getExcludedDomains(),
+          ]);
+          if (!settings.offerSaveAndUpdate || isUrlExcluded(message.url, excludedDomains)) {
             sendResponse({ action: "ignore" });
             return;
           }
@@ -2132,8 +2316,11 @@ export default defineBackground(() => {
         }
 
         if (message.type === "GET_PENDING_SAVE") {
-          const settings = await getSettings();
-          if (!settings.offerSaveAndUpdate) {
+          const [settings, excludedDomains] = await Promise.all([
+            getSettings(),
+            getExcludedDomains(),
+          ]);
+          if (!settings.offerSaveAndUpdate || isUrlExcluded(message.url, excludedDomains)) {
             sendResponse({ pending: null });
             return;
           }

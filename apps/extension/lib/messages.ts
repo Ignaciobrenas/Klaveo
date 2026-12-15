@@ -152,7 +152,11 @@ export type ExtensionMessage =
   | { type: "CLEAR_CLIPBOARD_NOW" }
   | { type: "GENERATE_PASSWORD" }
   | { type: "CAPTURE_PAGE_QR" }
+  | { type: "IMPORT_OTP_URIS"; uris: string[]; sourceUrl?: string }
   | { type: "SCAN_PAGE_QR" }
+  | { type: "GET_EXCLUDED_DOMAINS" }
+  | { type: "ADD_EXCLUDED_DOMAIN"; domainOrUrl: string }
+  | { type: "REMOVE_EXCLUDED_DOMAIN"; domain: string }
   | { type: "CHECK_LOGIN_SAVE_STATUS"; url: string; username: string; password: string }
   | { type: "GET_PENDING_SAVE"; url: string }
   | { type: "CLEAR_PENDING_SAVE" }
@@ -228,4 +232,6 @@ export const LOCAL_STORAGE_KEYS = {
   GENERATOR_HISTORY: "klaveo_ext_generator_history",
   PIN_RECORD: "klaveo_ext_pin_record_v1",
   PENDING_SYNC_OPS: "klaveo_ext_pending_sync_ops_v1",
+  NEVER_SAVE_DOMAINS: "klaveo_ext_never_save_domains_v1",
+  LAST_USED_MAP: "klaveo_ext_last_used_v1",
 } as const;

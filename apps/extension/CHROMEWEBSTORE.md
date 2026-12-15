@@ -32,6 +32,7 @@ Documento de referencia para Chrome Web Store, Firefox Add-ons (AMO) y Microsoft
 | `idle` | Detecta el bloqueo o suspensión del equipo para proteger la bóveda automáticamente si el usuario activa dicha opción. |
 | `tabs` | Consulta la URL de la pestaña activa únicamente para mostrar el número de coincidencias y sugerir las credenciales del sitio abierto en el popup o ventana emergente. |
 | `clipboardWrite` | Permite copiar usuarios, contraseñas, datos de tarjetas, identidades y códigos TOTP al portapapeles y vaciarlo automáticamente tras el plazo configurado. |
+| `sidePanel` | Permite abrir la bóveda de Klaveo en el panel lateral persistente del navegador bajo demanda del usuario para gestionar accesos, tarjetas o códigos 2FA sin cerrar la vista al interactuar con la página. |
 | `host_permissions` (`localhost`, `127.0.0.1`) | Permite conectar con instancias locales autoalojadas de Klaveo durante despliegue o pruebas. |
 | `optional_host_permissions` | Permite rellenar formularios de inicio de sesión, tarjetas, identidades y códigos 2FA o capturar códigos QR en los sitios web donde el usuario interactúa con Klaveo. |
 
