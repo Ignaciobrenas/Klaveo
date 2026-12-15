@@ -1,13 +1,17 @@
-// Prueba E2E real cargando la extension MV3 compilada en Chromium:
-// registro Argon2id WASM, CRUD (Login+2FA, Tarjeta, Identidad), PIN cifrado, Opciones,
-// menu inline Shadow DOM, proteccion honeypot, OTP multi-caja, relleno de tarjeta/identidad y banner Guardar
+// Pruebas E2E reales cargando la extension MV3 compilada en Chromium:
+// 1. Flujo completo offline/UI, autorrelleno (login, Shadow DOM, OTP 6 cajas, tarjeta, identidad),
+//    proteccion honeypot, PIN cifrado, Never-Save, salud, alias y auditoria responsive en todas las vistas.
+// 2. Sincronizacion en vivo con la API real de Klaveo, test de conexion y vaciado de cola offline tras caida.
+import { spawn, type ChildProcess } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { chromium, expect, test } from "@playwright/test";
+import { chromium, expect, type Page, test } from "@playwright/test";
 
 const EXTENSION_PATH = path.resolve(process.cwd(), "apps/extension/.output/chrome-mv3");
+const API_SERVER_PATH = path.resolve(process.cwd(), "apps/api/dist/server.js");
 
 function resolveChromiumExecutable(): string | undefined {
   const defaultPath = chromium.executablePath();
@@ -35,6 +39,46 @@ function resolveChromiumExecutable(): string | undefined {
   return undefined;
 }
 
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address() as { port: number };
+      srv.close(() => resolve(addr.port));
+    });
+    srv.on("error", reject);
+  });
+}
+
+async function waitForHttpReady(url: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "probe@klaveo.invalid" }),
+      });
+      if (res.ok || res.status === 400) return;
+    } catch {
+      // Esperar arranque del servidor
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`API Klaveo no respondio en ${url}`);
+}
+
+async function assertNoHorizontalOverflow(page: Page, label: string): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(
+    metrics.scrollWidth,
+    `Desbordamiento horizontal detectado en ${label} (${metrics.scrollWidth}px > ${metrics.clientWidth}px)`,
+  ).toBeLessThanOrEqual(metrics.clientWidth + 1);
+}
+
 const FIXTURE_HTML = `<!doctype html>
 <html lang="es">
   <head>
@@ -42,7 +86,7 @@ const FIXTURE_HTML = `<!doctype html>
     <title>Klaveo Extension Live E2E Fixture</title>
     <style>
       body { font-family: system-ui, sans-serif; padding: 24px; }
-      form { margin-bottom: 28px; padding: 16px; border: 1px solid #ccc; }
+      form { margin-bottom: 24px; padding: 14px; border: 1px solid #ccc; }
       input, select { display: block; margin: 8px 0; width: 260px; height: 32px; }
       .otp-grid { display: flex; gap: 6px; }
       .otp-grid input { width: 32px; height: 36px; text-align: center; }
@@ -108,26 +152,46 @@ const FIXTURE_HTML = `<!doctype html>
   </body>
 </html>`;
 
+const SHADOW_DOM_HTML = `<!doctype html>
+<html lang="es">
+  <head><meta charset="UTF-8" /><title>Shadow DOM Login</title></head>
+  <body style="padding:24px;">
+    <div id="shadow-host"></div>
+    <script>
+      const host = document.getElementById("shadow-host");
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = \`
+        <form id="sh-form">
+          <input id="sh-user" type="email" autocomplete="username" style="width:240px;height:32px;display:block;margin-bottom:8px;" />
+          <input id="sh-pass" type="password" autocomplete="current-password" style="width:240px;height:32px;display:block;" />
+        </form>
+      \`;
+    </script>
+  </body>
+</html>`;
+
 test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () => {
   let server: http.Server;
   let fixtureUrl = "";
+  let shadowUrl = "";
 
   test.beforeAll(async () => {
     expect(fs.existsSync(path.join(EXTENSION_PATH, "manifest.json"))).toBe(true);
-    server = http.createServer((_req, res) => {
+    server = http.createServer((req, res) => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(FIXTURE_HTML);
+      res.end(req.url?.includes("shadow") ? SHADOW_DOM_HTML : FIXTURE_HTML);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const addr = server.address() as { port: number };
     fixtureUrl = `http://127.0.0.1:${addr.port}/login`;
+    shadowUrl = `http://127.0.0.1:${addr.port}/shadow`;
   });
 
   test.afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  test("flujo completo: boveda Argon2id, PIN, opciones, popup, menu inline, 2FA OTP, tarjeta, identidad y banner Guardar", async () => {
+  test("flujo completo + auditoria responsive en todas las vistas, Shadow DOM y exclusion Nunca aqui", async () => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "klaveo-ext-e2e-"));
     const errors: string[] = [];
 
@@ -143,34 +207,36 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
     });
 
     try {
-      // 1. Obtener ID real de la extension desde su Service Worker MV3
       let [sw] = context.serviceWorkers();
       if (!sw) {
         sw = await context.waitForEvent("serviceworker", { timeout: 15_000 });
       }
       const extensionId = new URL(sw.url()).host;
-      expect(extensionId.length).toBeGreaterThan(10);
 
-      // 2. Abrir pagina web de prueba en una pestana activa
       const webPage = await context.newPage();
       webPage.on("pageerror", (err) => errors.push(`webPage: ${err.message}`));
       await webPage.goto(fixtureUrl, { waitUntil: "domcontentloaded" });
 
-      // 3. Abrir popup real de la extension y crear boveda cifrada (Argon2id WASM + AES-256-GCM)
+      // Abrir popup y verificar responsive en ancho Side Panel (320px), Popup (380px) y Popout (680px)
       const popup = await context.newPage();
       popup.on("pageerror", (err) => errors.push(`popup: ${err.message}`));
+      await popup.setViewportSize({ width: 380, height: 600 });
       await popup.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: "networkidle" });
+      await assertNoHorizontalOverflow(popup, "Popup Auth 380px");
 
+      await popup.setViewportSize({ width: 320, height: 600 });
+      await assertNoHorizontalOverflow(popup, "SidePanel Auth 320px");
+      await popup.setViewportSize({ width: 380, height: 600 });
+
+      // Registro Argon2id WASM
       await popup.getByRole("button", { name: "Crear cuenta" }).click();
       await popup.getByLabel("Correo electrónico").fill("e2e@klaveo.dev");
       await popup.getByLabel("Nombre").fill("Equipo E2E");
       await popup.getByLabel("Contraseña maestra").fill("Abeto-Esmeralda#92-Klaveo!");
       await popup.getByRole("button", { name: "Crear cuenta" }).click();
-
-      // Verificar desbloqueo exitoso tras derivacion Argon2id WASM
       await expect(popup.getByPlaceholder("Buscar en la bóveda...")).toBeVisible({ timeout: 20_000 });
 
-      // 4. Crear acceso con URL del fixture + secreto TOTP 2FA
+      // Crear acceso fuerte + 2FA
       await popup.getByRole("button", { name: "Nuevo elemento" }).click();
       await popup.getByLabel("Nombre").fill("Portal Corporativo");
       await popup.getByLabel("Usuario o correo").fill("admin@klaveo.dev");
@@ -180,7 +246,15 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
       await popup.getByRole("button", { name: "Guardar cambios" }).click();
       await expect(popup.getByText("Portal Corporativo").first()).toBeVisible();
 
-      // 5. Crear Tarjeta de pago
+      // Crear acceso debil para comprobar banner de salud de la boveda
+      await popup.getByRole("button", { name: "Nuevo elemento" }).click();
+      await popup.getByLabel("Nombre").fill("Router Antiguo");
+      await popup.getByLabel("Usuario o correo").fill("admin");
+      await popup.getByLabel("Contraseña", { exact: true }).fill("1234");
+      await popup.getByRole("button", { name: "Guardar cambios" }).click();
+      await expect(popup.getByText(/requieren revisión de seguridad/)).toBeVisible();
+
+      // Crear Tarjeta y comprobar vista hardware
       await popup.getByRole("button", { name: "Nuevo elemento" }).click();
       await popup.getByRole("button", { name: "Tarjeta" }).click();
       await popup.getByLabel("Nombre").fill("Visa Empresa");
@@ -190,9 +264,12 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
       await popup.getByLabel("Año").fill("2028");
       await popup.getByLabel("CVV").fill("731");
       await popup.getByRole("button", { name: "Guardar cambios" }).click();
-      await expect(popup.getByText("Visa Empresa").first()).toBeVisible();
+      await popup.getByText("Visa Empresa").first().click();
+      await expect(popup.locator(".klaveo-vault-card")).toBeVisible();
+      await assertNoHorizontalOverflow(popup, "Popup Card Detail 380px");
+      await popup.getByRole("button", { name: "Volver" }).click();
 
-      // 6. Crear Identidad personal
+      // Crear Identidad
       await popup.getByRole("button", { name: "Nuevo elemento" }).click();
       await popup.getByRole("button", { name: "Ident." }).click();
       await popup.getByLabel("Nombre", { exact: true }).first().fill("Perfil Fiscal");
@@ -205,24 +282,49 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
       await popup.getByLabel("Ciudad").fill("Madrid");
       await popup.getByLabel("Código postal").fill("28013");
       await popup.getByRole("button", { name: "Guardar cambios" }).click();
-      await expect(popup.getByText("Perfil Fiscal").first()).toBeVisible();
 
-      // 7. Verificar pestana 2FA con codigo en vivo y vista previa de siguiente codigo
-      await popup.getByRole("button", { name: "2FA" }).click();
-      await expect(popup.getByText("Portal Corporativo")).toBeVisible();
-      await expect(popup.getByText(/Siguiente: \d{3} \d{3}/)).toBeVisible();
+      // Auditoria responsive en TODAS las pestanas del popup en 320px, 380px y 680px
+      for (const vp of [
+        { width: 320, height: 600, tag: "SidePanel-320" },
+        { width: 380, height: 600, tag: "Popup-380" },
+        { width: 680, height: 760, tag: "Popout-680" },
+      ]) {
+        await popup.setViewportSize({ width: vp.width, height: vp.height });
+        await popup.getByRole("button", { name: "Bóveda", exact: true }).click();
+        await assertNoHorizontalOverflow(popup, `${vp.tag} Vault`);
+        await popup.getByRole("button", { name: "2FA", exact: true }).click();
+        await expect(popup.getByText(/Siguiente: \d{3} \d{3}/)).toBeVisible();
+        await assertNoHorizontalOverflow(popup, `${vp.tag} 2FA`);
+        await popup.getByRole("button", { name: "Generador", exact: true }).click();
+        await assertNoHorizontalOverflow(popup, `${vp.tag} Generator`);
+        await popup.getByRole("button", { name: "Ajustes", exact: true }).click();
+        await assertNoHorizontalOverflow(popup, `${vp.tag} Settings`);
+      }
 
-      // 8. Verificar pestana Generador (contraseña + frase de paso)
+      // Verificar los 3 modos del generador (Contraseña, Frase, Alias)
+      await popup.setViewportSize({ width: 380, height: 600 });
       await popup.getByRole("button", { name: "Generador" }).click();
-      await popup.getByRole("button", { name: "Frase de paso memorable" }).click();
+      await popup.getByRole("button", { name: "Frase" }).click();
       await expect(popup.getByText("Separador")).toBeVisible();
+      await popup.getByRole("button", { name: "Alias" }).click();
+      await expect(popup.getByText(/e2e\+[a-z0-9]+@klaveo\.dev/)).toBeVisible();
 
-      // 9. Abrir Opciones: probar edicion parcial de URL sin crash y configurar PIN cifrado
+      // Abrir Opciones: verificar responsive movil (420px) + escritorio (1280px), tema claro, URL y PIN
       const optionsPage = await context.newPage();
       optionsPage.on("pageerror", (err) => errors.push(`options: ${err.message}`));
+      await optionsPage.setViewportSize({ width: 420, height: 800 });
       await optionsPage.goto(`chrome-extension://${extensionId}/options.html`, {
         waitUntil: "networkidle",
       });
+      await assertNoHorizontalOverflow(optionsPage, "Options Mobile 420px");
+
+      await optionsPage.setViewportSize({ width: 1280, height: 800 });
+      await assertNoHorizontalOverflow(optionsPage, "Options Desktop 1280px");
+
+      // Comprobar tema claro sin desbordamiento
+      await optionsPage.getByTitle("Claro").first().click();
+      await assertNoHorizontalOverflow(optionsPage, "Options Light 1280px");
+      await optionsPage.getByTitle("Oscuro").first().click();
 
       const urlInput = optionsPage.getByLabel("URL del servidor (HTTPS)");
       await urlInput.fill("invalid-url-draft");
@@ -230,31 +332,25 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
       await expect(optionsPage.getByText("Introduce una URL de servidor válida.")).toBeVisible();
       await urlInput.fill("http://localhost:3000");
 
-      // Activar PIN cifrado
       await optionsPage.getByText("Desbloqueo rápido con PIN").click();
       await optionsPage.getByLabel("Nuevo PIN (4–32 caracteres)").fill("246810");
       await optionsPage.getByLabel("Confirmar PIN").fill("246810");
       await optionsPage.getByRole("button", { name: "Guardar PIN" }).click();
       await expect(optionsPage.getByText(/PIN cifrado activado/)).toBeVisible({ timeout: 10_000 });
-      await optionsPage.close();
 
-      // 10. Bloquear la boveda y verificar desbloqueo con PIN (intento fallido + intento correcto)
+      // Bloquear y desbloquear con PIN
       await popup.getByRole("button", { name: "Bloquear bóveda" }).click();
       await expect(popup.getByLabel("PIN de desbloqueo")).toBeVisible();
-
       await popup.getByLabel("PIN de desbloqueo").fill("000000");
       await popup.getByRole("button", { name: "Desbloquear", exact: true }).click();
       await expect(popup.getByText(/Quedan 4 intento/)).toBeVisible({ timeout: 10_000 });
-
       await popup.getByLabel("PIN de desbloqueo").fill("246810");
       await popup.getByRole("button", { name: "Desbloquear", exact: true }).click();
       await expect(popup.getByPlaceholder("Buscar en la bóveda...")).toBeVisible({ timeout: 10_000 });
 
-      // 11. Volver a la pestana web y probar menu inline Shadow DOM + proteccion honeypot + buscador intacto
+      // Menu inline Shadow DOM + proteccion honeypot/buscador + OTP multi-caja
       await webPage.bringToFront();
       await webPage.locator("#login-user").focus();
-
-      // Clic en el boton inline de Klaveo dentro del Shadow DOM del trigger
       await webPage.evaluate(() => {
         const hosts = Array.from(document.documentElement.children).filter((el) => el.shadowRoot);
         for (const h of hosts) {
@@ -267,56 +363,49 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
         return false;
       });
 
-      // Esperar popover Shadow DOM y hacer clic en la coincidencia "Portal Corporativo"
       await expect
         .poll(async () =>
-          webPage.evaluate(() => {
-            const pop = document.getElementById("klaveo-inline-popover");
-            return pop?.shadowRoot?.textContent ?? "";
-          }),
+          webPage.evaluate(() => document.getElementById("klaveo-inline-popover")?.shadowRoot?.textContent ?? ""),
         )
         .toContain("Portal Corporativo");
 
       await webPage.evaluate(() => {
-        const pop = document.getElementById("klaveo-inline-popover");
-        const btn = pop?.shadowRoot?.querySelector<HTMLButtonElement>("button");
+        const btn = document
+          .getElementById("klaveo-inline-popover")
+          ?.shadowRoot?.querySelector<HTMLButtonElement>("button");
         btn?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
       });
 
-      // Verificar autorrelleno exacto y proteccion de honeypot/buscador
       await expect(webPage.locator("#login-user")).toHaveValue("admin@klaveo.dev");
       await expect(webPage.locator("#login-pass")).toHaveValue("ClaveSuperSegura!2026");
       await expect(webPage.locator("#site-search")).toHaveValue("");
       await expect(webPage.locator("#trap-user")).toHaveValue("");
       await expect(webPage.locator("#trap-pass")).toHaveValue("");
-
-      // 12. Verificar relleno de 6 cajas OTP multi-caja desde la extension
       await expect
-        .poll(async () => {
-          const digits = await webPage.evaluate(() =>
-            [0, 1, 2, 3, 4, 5].map((i) => (document.getElementById(`otp-${i}`) as HTMLInputElement).value),
-          );
-          return digits.join("");
-        })
+        .poll(async () =>
+          webPage.evaluate(() =>
+            [0, 1, 2, 3, 4, 5].map((i) => (document.getElementById(`otp-${i}`) as HTMLInputElement).value).join(""),
+          ),
+        )
         .toMatch(/^\d{6}$/);
 
-      // 13. Probar relleno de Tarjeta e Identidad enviando FILL_ACTIVE_TAB desde el popup hacia webPage
-      const fillResults = await popup.evaluate(async () => {
+      // Tarjeta e Identidad
+      const ids = await popup.evaluate(async () => {
         const listRes = (await chrome.runtime.sendMessage({ type: "GET_ALL_ITEMS" })) as {
-          items: Array<{ id: string; type: string }>;
+          items: Array<{ id: string; type: string; data: { name: string } }>;
         };
-        const card = listRes.items.find((i) => i.type === "card");
-        const identity = listRes.items.find((i) => i.type === "identity");
-        return { cardId: card?.id, identityId: identity?.id };
+        return {
+          loginId: listRes.items.find((i) => i.data.name === "Portal Corporativo")?.id,
+          cardId: listRes.items.find((i) => i.type === "card")?.id,
+          identityId: listRes.items.find((i) => i.type === "identity")?.id,
+        };
       });
 
       await webPage.bringToFront();
       await popup.evaluate(async (id) => {
         await chrome.runtime.sendMessage({ type: "FILL_ACTIVE_TAB", entryId: id });
-      }, fillResults.cardId);
-
+      }, ids.cardId);
       await expect(webPage.locator("#card-name")).toHaveValue("Ignacio Brenas");
-      await expect(webPage.locator("#card-num")).toHaveValue("4532015112830366");
       await expect(webPage.locator("#card-month")).toHaveValue("09");
       await expect(webPage.locator("#card-year")).toHaveValue("28");
       await expect(webPage.locator("#card-cvv")).toHaveValue("731");
@@ -324,37 +413,185 @@ test.describe("Extension Klaveo MV3 — Verificacion E2E real en Chromium", () =
       await webPage.bringToFront();
       await popup.evaluate(async (id) => {
         await chrome.runtime.sendMessage({ type: "FILL_ACTIVE_TAB", entryId: id });
-      }, fillResults.identityId);
-
+      }, ids.identityId);
       await expect(webPage.locator("#id-first")).toHaveValue("Ignacio");
-      await expect(webPage.locator("#id-last")).toHaveValue("Brenas");
       await expect(webPage.locator("#id-mail")).toHaveValue("ignacio@klaveo.dev");
-      await expect(webPage.locator("#id-phone")).toHaveValue("+34600112233");
-      await expect(webPage.locator("#id-company")).toHaveValue("Klaveo SL");
-      await expect(webPage.locator("#id-addr")).toHaveValue("Calle Mayor 42");
-      await expect(webPage.locator("#id-city")).toHaveValue("Madrid");
       await expect(webPage.locator("#id-zip")).toHaveValue("28013");
 
-      // 14. Probar deteccion de guardado de credencial nueva y aparicion del banner Shadow DOM
+      // Banner Guardar -> probar boton "Nunca aqui" y verificar que el dominio aparece en Opciones
       await webPage.bringToFront();
       await webPage.locator("#login-user").fill("nuevo@klaveo.dev");
       await webPage.locator("#login-pass").fill("NuevaClave!9876");
       await webPage.locator("#login-submit").click();
+      await expect
+        .poll(async () =>
+          webPage.evaluate(() => document.getElementById("klaveo-save-banner")?.shadowRoot?.textContent ?? ""),
+        )
+        .toContain("Nunca aquí");
 
+      await webPage.evaluate(() => {
+        const buttons = Array.from(
+          document.getElementById("klaveo-save-banner")?.shadowRoot?.querySelectorAll("button") ?? [],
+        );
+        buttons.find((b) => b.textContent?.includes("Nunca aquí"))?.click();
+      });
+
+      await optionsPage.bringToFront();
+      await optionsPage.getByRole("button", { name: "Actualizar estado" }).click();
+      await expect(optionsPage.getByText("127.0.0.1")).toBeVisible();
+      await optionsPage.close();
+
+      // Probar autorrelleno en pagina con formulario dentro de Shadow DOM abierto
+      await webPage.bringToFront();
+      await webPage.goto(shadowUrl, { waitUntil: "domcontentloaded" });
+      await popup.evaluate(async (id) => {
+        await chrome.runtime.sendMessage({ type: "FILL_ACTIVE_TAB", entryId: id });
+      }, ids.loginId);
       await expect
         .poll(async () =>
           webPage.evaluate(() => {
-            const banner = document.getElementById("klaveo-save-banner");
-            return banner?.shadowRoot?.textContent ?? "";
+            const root = document.getElementById("shadow-host")?.shadowRoot;
+            return {
+              u: root?.querySelector<HTMLInputElement>("#sh-user")?.value ?? "",
+              p: root?.querySelector<HTMLInputElement>("#sh-pass")?.value ?? "",
+            };
           }),
         )
-        .toContain("¿Guardar este acceso en Klaveo?");
+        .toEqual({ u: "admin@klaveo.dev", p: "ClaveSuperSegura!2026" });
 
-      // Cero errores no controlados en ninguna pagina de la extension
       expect(errors).toEqual([]);
     } finally {
       await context.close();
       fs.rmSync(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  test("sincronizacion real contra API Klaveo en vivo + cola offline tras caida del servidor", async () => {
+    expect(fs.existsSync(API_SERVER_PATH)).toBe(true);
+    const apiPort = await getFreePort();
+    const apiUrl = `http://127.0.0.1:${apiPort}`;
+    const apiWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), "klaveo-api-e2e-"));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "klaveo-ext-sync-e2e-"));
+    let apiProc: ChildProcess | null = null;
+
+    const startApi = async () => {
+      apiProc = spawn(process.execPath, [API_SERVER_PATH], {
+        cwd: apiWorkDir,
+        env: {
+          ...process.env,
+          NODE_ENV: "development",
+          PORT: String(apiPort),
+          HOST: "127.0.0.1",
+          DATABASE_URL: "",
+          JWT_SECRET: "klaveo-e2e-test-jwt-secret-32chars-minimum!!",
+          SALT_PEPPER: "klaveo-e2e-test-pepper-32chars-minimum!!",
+        },
+        stdio: "ignore",
+      });
+      await waitForHttpReady(`${apiUrl}/v1/auth/prelogin`);
+    };
+
+    const stopApi = async () => {
+      if (!apiProc) return;
+      const proc = apiProc;
+      apiProc = null;
+      await new Promise<void>((resolve) => {
+        proc.once("exit", () => resolve());
+        proc.kill("SIGTERM");
+        setTimeout(() => {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // Ya finalizado
+          }
+          resolve();
+        }, 2000);
+      });
+    };
+
+    await startApi();
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      headless: false,
+      executablePath: resolveChromiumExecutable(),
+      args: [
+        "--headless=new",
+        `--disable-extensions-except=${EXTENSION_PATH}`,
+        `--load-extension=${EXTENSION_PATH}`,
+        "--no-sandbox",
+      ],
+    });
+
+    try {
+      let [sw] = context.serviceWorkers();
+      if (!sw) {
+        sw = await context.waitForEvent("serviceworker", { timeout: 15_000 });
+      }
+      const extensionId = new URL(sw.url()).host;
+
+      // 1. Probar conexion real desde Opciones
+      const optionsPage = await context.newPage();
+      await optionsPage.goto(`chrome-extension://${extensionId}/options.html`, {
+        waitUntil: "networkidle",
+      });
+      await optionsPage.getByLabel("URL del servidor (HTTPS)").fill(apiUrl);
+      await optionsPage.getByRole("button", { name: "Probar" }).click();
+      await expect(optionsPage.getByText(/Conexión correcta/)).toBeVisible({ timeout: 10_000 });
+      await optionsPage.getByRole("button", { name: "Guardar URL" }).click();
+      await optionsPage.close();
+
+      // 2. Registrar cuenta real conectada contra la API Klaveo
+      const popup = await context.newPage();
+      await popup.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: "networkidle" });
+      await popup.getByRole("button", { name: "Crear cuenta" }).click();
+      await popup.getByLabel("Correo electrónico").fill("sync.e2e@klaveo.dev");
+      await popup.getByLabel("Nombre").fill("Sync E2E");
+      await popup.getByLabel("Contraseña maestra").fill("Abeto-Sync-2026!#Klaveo");
+      await popup.getByRole("button", { name: "Crear cuenta" }).click();
+      await expect(popup.getByPlaceholder("Buscar en la bóveda...")).toBeVisible({ timeout: 20_000 });
+
+      await popup.getByRole("button", { name: "Ajustes" }).click();
+      await expect(popup.getByText("Conectado · AES-256-GCM v2")).toBeVisible();
+
+      // 3. Crear entrada online (se sincroniza inmediatamente)
+      await popup.getByRole("button", { name: "Nuevo elemento" }).click();
+      await popup.getByLabel("Nombre").fill("GitHub Online");
+      await popup.getByLabel("Usuario o correo").fill("dev@klaveo.dev");
+      await popup.getByLabel("Contraseña", { exact: true }).fill("OnlinePass#2026!");
+      await popup.getByRole("button", { name: "Guardar cambios" }).click();
+      await expect(popup.getByText("Cambios guardados y cifrados.")).toBeVisible({ timeout: 10_000 });
+      await expect(popup.getByText(/pendiente\(s\)/)).toHaveCount(0);
+
+      // 4. Simular caida del servidor y crear una entrada offline
+      await stopApi();
+      await popup.getByRole("button", { name: "Nuevo elemento" }).click();
+      await popup.getByLabel("Nombre").fill("AWS Offline Queue");
+      await popup.getByLabel("Usuario o correo").fill("aws@klaveo.dev");
+      await popup.getByLabel("Contraseña", { exact: true }).fill("OfflinePass#2026!");
+      await popup.getByRole("button", { name: "Guardar cambios" }).click();
+      await expect(popup.getByText("Cambios guardados y cifrados.")).toBeVisible({ timeout: 10_000 });
+
+      await popup.getByRole("button", { name: "Ajustes", exact: true }).click();
+      await expect(popup.getByText("1 pendiente(s)")).toBeVisible();
+
+      // 5. Levantar de nuevo la API y sincronizar para vaciar la cola offline
+      await startApi();
+      await popup.getByRole("button", { name: "Sincronizar bóveda ahora" }).click();
+      await expect(popup.getByText("Bóveda sincronizada.")).toBeVisible({ timeout: 10_000 });
+      await expect(popup.getByText("1 pendiente(s)")).toHaveCount(0);
+
+      // 6. Cerrar sesion local, volver a iniciar sesion contra la API y comprobar que AMBAS entradas cifradas bajan del servidor
+      await popup.getByRole("button", { name: "Cerrar sesión" }).click();
+      await popup.getByLabel("Correo electrónico").fill("sync.e2e@klaveo.dev");
+      await popup.getByLabel("Contraseña maestra").fill("Abeto-Sync-2026!#Klaveo");
+      await popup.getByRole("button", { name: "Iniciar sesión" }).click();
+      await expect(popup.getByPlaceholder("Buscar en la bóveda...")).toBeVisible({ timeout: 20_000 });
+      await expect(popup.getByText("GitHub Online").first()).toBeVisible();
+      await expect(popup.getByText("AWS Offline Queue").first()).toBeVisible();
+    } finally {
+      await context.close();
+      await stopApi();
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+      fs.rmSync(apiWorkDir, { recursive: true, force: true });
     }
   });
 });

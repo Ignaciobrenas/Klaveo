@@ -871,6 +871,7 @@ function PopupApp() {
       setMasterPassword("");
       setTwoFactorCode("");
       setRequires2fa(false);
+      setTab("vault");
       await loadVaultState();
     } finally {
       setAuthLoading(false);
@@ -889,6 +890,13 @@ function PopupApp() {
     setAllItems([]);
     setMatches([]);
     setSelectedItemId(null);
+    setEditingItem(false);
+    setAddingQuick(false);
+    setConfirmDelete(false);
+    setQuery("");
+    setTypeFilter("all");
+    setHealthOnly(false);
+    setTab("vault");
     setAuthView("login");
   };
 

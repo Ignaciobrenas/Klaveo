@@ -3,6 +3,13 @@
 import { describe, expect, it } from "vitest";
 import { parseAnyOtpAuthInput, randomBytes } from "@klaveo/crypto";
 import { isInsecureUrl, matchUri, migrateExtensionSettings } from "@klaveo/shared";
+import {
+  generatePlusEmailAlias,
+  generateRandomHandle,
+  isUrlExcluded,
+  normalizeExcludedDomain,
+  sortEntriesByUsage,
+} from "./domain-utils.js";
 import { LOCAL_STORAGE_KEYS, SESSION_STORAGE_KEYS } from "./messages.js";
 import {
   PIN_MAX_ATTEMPTS,
@@ -126,5 +133,33 @@ describe("Extension Klaveo — Coincidencia segura de URIs y aviso HTTP", () => 
     expect(isInsecureUrl("https://banco-seguro.com/login")).toBe(false);
     expect(isInsecureUrl("http://localhost:3000/login")).toBe(false);
     expect(isInsecureUrl("http://127.0.0.1:8080/login")).toBe(false);
+  });
+});
+
+describe("Extension Klaveo — Dominios excluidos, alias y orden por uso", () => {
+  it("normaliza dominios y evalua subdominios excluidos", () => {
+    expect(normalizeExcludedDomain("https://www.Intranet.Empresa.es:8443/login")).toBe(
+      "intranet.empresa.es",
+    );
+    expect(normalizeExcludedDomain("not a domain")).toBeNull();
+    expect(isUrlExcluded("https://admin.empresa.es/panel", ["empresa.es"])).toBe(true);
+    expect(isUrlExcluded("https://otraempresa.es/panel", ["empresa.es"])).toBe(false);
+  });
+
+  it("genera alias +sitio y usuarios aleatorios validos", () => {
+    const alias = generatePlusEmailAlias("ignacio@klaveo.dev", "https://github.com/signup");
+    expect(alias).toMatch(/^ignacio\+github\d{3}@klaveo\.dev$/);
+    const handle = generateRandomHandle();
+    expect(handle).toMatch(/^[a-z]+\.[a-z]+\d{2}$/);
+  });
+
+  it("ordena priorizando uso reciente, luego favoritos y orden alfabetico", () => {
+    const entries = [
+      { id: "c", favorite: false, data: { name: "Zeta" } },
+      { id: "a", favorite: true, data: { name: "Beta" } },
+      { id: "b", favorite: false, data: { name: "Alfa" } },
+    ];
+    const sorted = sortEntriesByUsage(entries, { c: 1700000000000 });
+    expect(sorted.map((x) => x.id)).toEqual(["c", "a", "b"]);
   });
 });
