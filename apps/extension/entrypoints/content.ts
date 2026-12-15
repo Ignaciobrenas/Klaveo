@@ -1,13 +1,24 @@
-// Content script estilo Bitwarden: menu inline Shadow DOM con teclado y scroll, generador inline, banner Guardar/Actualizar y tarjetas
-import { generatePassword } from "@klaveo/crypto";
+// Content script ligero estilo Bitwarden: menu inline Shadow DOM con teclado, generador delegado al SW,
+// banner Guardar/Actualizar cross-navegacion, autorrelleno de tarjetas, identidades y 2FA
 import {
+  collectAttachableFields,
   detectLoginFields,
   fillCardFields,
+  fillIdentityFields,
   fillInputSafely,
+  fillLoginFields,
   fillTotpCode,
 } from "../lib/autofill";
-import type { ExtensionMessage, InlineMatchSummary } from "../lib/messages";
+import type {
+  ExtensionMessage,
+  InlineMatchSummary,
+  PendingSaveCandidate,
+} from "../lib/messages";
 import { scanPageForTwoFactorQr } from "../lib/qr-capture";
+
+let clipboardClearTimerId: number | null = null;
+let lastCopiedValue: string | null = null;
+let lastFocusedInput: HTMLInputElement | null = null;
 
 function showInlineToast(message: string): void {
   const existing = document.getElementById("klaveo-inline-toast");
@@ -19,12 +30,39 @@ function showInlineToast(message: string): void {
     "position:fixed;bottom:16px;right:16px;z-index:2147483647;font-family:system-ui,-apple-system,sans-serif;";
   const shadow = host.attachShadow({ mode: "open" });
   const box = document.createElement("div");
+  box.setAttribute("role", "status");
+  box.setAttribute("aria-live", "polite");
   box.textContent = message;
   box.style.cssText =
-    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-left:3px solid #2E8B62;border-radius:8px;padding:10px 14px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.35);";
+    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-left:3px solid #2E8B62;border-radius:8px;padding:10px 14px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.35);max-width:340px;";
   shadow.appendChild(box);
   document.documentElement.appendChild(host);
-  window.setTimeout(() => host.remove(), 3200);
+  window.setTimeout(() => host.remove(), 3400);
+}
+
+async function copyWithAutoClear(text: string, clearAfterSeconds?: number): Promise<boolean> {
+  if (!text || !navigator.clipboard) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    lastCopiedValue = text;
+    if (clipboardClearTimerId !== null) {
+      window.clearTimeout(clipboardClearTimerId);
+      clipboardClearTimerId = null;
+    }
+    if (clearAfterSeconds && clearAfterSeconds > 0) {
+      const expected = text;
+      clipboardClearTimerId = window.setTimeout(() => {
+        clipboardClearTimerId = null;
+        if (lastCopiedValue === expected && document.hasFocus() && navigator.clipboard) {
+          void navigator.clipboard.writeText("").catch(() => undefined);
+          lastCopiedValue = null;
+        }
+      }, clearAfterSeconds * 1000);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -48,12 +86,12 @@ function showSaveOrUpdateBanner(params: {
 
   const container = document.createElement("div");
   container.style.cssText =
-    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-top:3px solid #2E8B62;border-radius:10px;padding:14px 16px;width:320px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.4);";
+    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-top:3px solid #2E8B62;border-radius:10px;padding:14px 16px;width:324px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.4);";
 
   const title = document.createElement("div");
   title.textContent =
     params.mode === "update"
-      ? `¿Actualizar contraseña en Klaveo?`
+      ? "¿Actualizar contraseña en Klaveo?"
       : "¿Guardar este acceso en Klaveo?";
   title.style.cssText = "font-weight:600;margin-bottom:4px;font-size:13px;";
 
@@ -69,29 +107,42 @@ function showSaveOrUpdateBanner(params: {
   actions.style.cssText = "display:flex;gap:8px;justify-content:flex-end;";
 
   const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
   dismissBtn.textContent = "Ahora no";
   dismissBtn.style.cssText =
     "background:#1B3228;color:#E4EEE8;border:1px solid #264236;border-radius:8px;padding:6px 11px;cursor:pointer;font-size:12px;";
-  dismissBtn.addEventListener("click", () => host.remove());
+  dismissBtn.addEventListener("click", async () => {
+    host.remove();
+    try {
+      await browser.runtime.sendMessage({ type: "CLEAR_PENDING_SAVE" } satisfies ExtensionMessage);
+    } catch {
+      // Ignorar si el SW no responde
+    }
+  });
 
   const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
   saveBtn.textContent = params.mode === "update" ? "Actualizar" : "Guardar";
   saveBtn.style.cssText =
     "background:#2E8B62;color:#FFFFFF;border:none;border-radius:8px;padding:6px 13px;cursor:pointer;font-size:12px;font-weight:600;";
   saveBtn.addEventListener("click", async () => {
-    await browser.runtime.sendMessage({
-      type: "SAVE_DETECTED_LOGIN",
-      url: params.url,
-      username: params.username,
-      password: params.password,
-      updateEntryId: params.updateEntryId,
-    } satisfies ExtensionMessage);
-    host.remove();
-    showInlineToast(
-      params.mode === "update"
-        ? "Contraseña actualizada en Klaveo."
-        : "Acceso guardado en Klaveo.",
-    );
+    try {
+      await browser.runtime.sendMessage({
+        type: "SAVE_DETECTED_LOGIN",
+        url: params.url,
+        username: params.username,
+        password: params.password,
+        updateEntryId: params.updateEntryId,
+      } satisfies ExtensionMessage);
+      host.remove();
+      showInlineToast(
+        params.mode === "update"
+          ? "Contraseña actualizada en Klaveo."
+          : "Acceso guardado en Klaveo.",
+      );
+    } catch {
+      host.remove();
+    }
   });
 
   actions.append(dismissBtn, saveBtn);
@@ -124,45 +175,68 @@ function highlightPopoverItem(nextIdx: number): void {
 }
 
 /**
- * Menu inline estilo Bitwarden bajo el campo enfocado:
- * muestra coincidencias, soporte 2FA, navegacion con teclado y generacion directa de contraseñas.
+ * Menu inline estilo Bitwarden bajo (o sobre) el campo enfocado:
+ * muestra coincidencias, aviso HTTP inseguro, soporte 2FA, navegacion con teclado y generacion directa.
  */
-async function openInlineAutofillPopover(anchorInput: HTMLInputElement): Promise<void> {
+async function openInlineAutofillPopover(
+  anchorInput: HTMLInputElement,
+  kind: "login" | "totp" = "login",
+): Promise<void> {
   closeInlinePopover();
 
-  const res = (await browser.runtime.sendMessage({
-    type: "GET_INLINE_MATCHES",
-    url: window.location.href,
-  } satisfies ExtensionMessage)) as {
-    unlocked: boolean;
-    enabled: boolean;
-    matches: InlineMatchSummary[];
-  };
+  let res:
+    | {
+        unlocked: boolean;
+        enabled: boolean;
+        insecure?: boolean;
+        matches: InlineMatchSummary[];
+      }
+    | undefined;
+  try {
+    res = (await browser.runtime.sendMessage({
+      type: "GET_INLINE_MATCHES",
+      url: window.location.href,
+    } satisfies ExtensionMessage)) as typeof res;
+  } catch {
+    return;
+  }
 
   if (!res?.enabled) return;
 
   const rect = anchorInput.getBoundingClientRect();
   const host = document.createElement("div");
   host.id = "klaveo-inline-popover";
-  const top = Math.min(window.innerHeight - 220, rect.bottom + 4);
+  const estimatedHeight = 230;
+  const openAbove = rect.bottom + estimatedHeight > window.innerHeight && rect.top > estimatedHeight;
+  const top = openAbove
+    ? Math.max(8, rect.top - estimatedHeight - 4)
+    : Math.min(window.innerHeight - 120, rect.bottom + 4);
   const left = Math.max(8, Math.min(window.innerWidth - 300, rect.left));
   host.style.cssText = `position:fixed;top:${top}px;left:${left}px;z-index:2147483647;`;
   const shadow = host.attachShadow({ mode: "open" });
 
   const panel = document.createElement("div");
   panel.style.cssText =
-    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-radius:10px;padding:6px;width:288px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45);";
+    "background:#15271F;color:#E4EEE8;border:1px solid #264236;border-radius:10px;padding:6px;width:292px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45);";
 
   const header = document.createElement("div");
   header.style.cssText =
     "display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:600;color:#7CCBA2;padding:4px 8px 6px;border-bottom:1px solid #264236;margin-bottom:4px;";
   const headerLeft = document.createElement("span");
-  headerLeft.textContent = "Klaveo";
+  headerLeft.textContent = kind === "totp" ? "Klaveo · 2FA" : "Klaveo";
   const headerRight = document.createElement("span");
-  headerRight.textContent = "Ctrl+Shift+L";
+  headerRight.textContent = kind === "totp" ? "Ctrl+Shift+9" : "Ctrl+Shift+L";
   headerRight.style.cssText = "color:#93AB9D;font-weight:400;font-family:monospace;font-size:10px;";
   header.append(headerLeft, headerRight);
   panel.appendChild(header);
+
+  if (res.insecure) {
+    const warn = document.createElement("div");
+    warn.textContent = "Conexión HTTP sin cifrar: revisa el sitio antes de rellenar.";
+    warn.style.cssText =
+      "background:#3A2614;color:#F5C26B;border:1px solid #6B4423;border-radius:6px;padding:5px 8px;margin:0 2px 6px;font-size:11px;line-height:1.35;";
+    panel.appendChild(warn);
+  }
 
   const buttons: HTMLButtonElement[] = [];
 
@@ -171,66 +245,75 @@ async function openInlineAutofillPopover(anchorInput: HTMLInputElement): Promise
     lockedMsg.textContent = "Bóveda bloqueada. Abre Klaveo en la barra del navegador para desbloquear.";
     lockedMsg.style.cssText = "padding:8px;font-size:12px;color:#93AB9D;line-height:1.4;";
     panel.appendChild(lockedMsg);
-  } else if (res.matches.length === 0) {
-    const emptyMsg = document.createElement("div");
-    emptyMsg.textContent = "No hay accesos guardados para este sitio.";
-    emptyMsg.style.cssText = "padding:8px;font-size:12px;color:#93AB9D;";
-    panel.appendChild(emptyMsg);
   } else {
-    for (const m of res.matches.slice(0, 6)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.style.cssText =
-        "display:flex;width:100%;align-items:center;gap:10px;background:transparent;border:none;border-radius:8px;padding:7px 8px;color:#E4EEE8;cursor:pointer;text-align:left;";
-      btn.addEventListener("mouseenter", () => {
-        highlightPopoverItem(buttons.indexOf(btn));
-      });
+    const list = kind === "totp" ? res.matches.filter((m) => m.hasTotp) : res.matches;
+    if (list.length === 0) {
+      const emptyMsg = document.createElement("div");
+      emptyMsg.textContent =
+        kind === "totp"
+          ? "No hay códigos 2FA guardados para este sitio."
+          : "No hay accesos guardados para este sitio.";
+      emptyMsg.style.cssText = "padding:8px;font-size:12px;color:#93AB9D;";
+      panel.appendChild(emptyMsg);
+    } else {
+      for (const m of list.slice(0, 6)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.style.cssText =
+          "display:flex;width:100%;align-items:center;gap:10px;background:transparent;border:none;border-radius:8px;padding:7px 8px;color:#E4EEE8;cursor:pointer;text-align:left;";
+        btn.addEventListener("mouseenter", () => {
+          highlightPopoverItem(buttons.indexOf(btn));
+        });
 
-      const avatar = document.createElement("span");
-      avatar.textContent = (m.name.slice(0, 2) || "KL").toUpperCase();
-      avatar.style.cssText =
-        "display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;background:#1B3228;border:1px solid #264236;color:#7CCBA2;font-size:11px;font-weight:600;font-family:monospace;flex-shrink:0;";
+        const avatar = document.createElement("span");
+        avatar.textContent = (m.name.slice(0, 2) || "KL").toUpperCase();
+        avatar.style.cssText =
+          "display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:7px;background:#1B3228;border:1px solid #264236;color:#7CCBA2;font-size:11px;font-weight:600;font-family:monospace;flex-shrink:0;";
 
-      const info = document.createElement("div");
-      info.style.cssText = "min-width:0;flex:1;";
+        const info = document.createElement("div");
+        info.style.cssText = "min-width:0;flex:1;";
 
-      const titleEl = document.createElement("div");
-      titleEl.textContent = m.name;
-      titleEl.style.cssText =
-        "font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+        const titleEl = document.createElement("div");
+        titleEl.textContent = m.name;
+        titleEl.style.cssText =
+          "font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
 
-      const userEl = document.createElement("div");
-      userEl.textContent = m.username;
-      userEl.style.cssText =
-        "font-size:11px;color:#93AB9D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+        const userEl = document.createElement("div");
+        userEl.textContent = m.username;
+        userEl.style.cssText =
+          "font-size:11px;color:#93AB9D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
 
-      info.append(titleEl, userEl);
-      btn.append(avatar, info);
+        info.append(titleEl, userEl);
+        btn.append(avatar, info);
 
-      if (m.hasTotp) {
-        const tag = document.createElement("span");
-        tag.textContent = "2FA";
-        tag.style.cssText =
-          "font-size:10px;font-weight:600;color:#7CCBA2;background:#1B3228;border:1px solid #2E8B62;border-radius:999px;padding:1px 6px;flex-shrink:0;";
-        btn.appendChild(tag);
+        if (m.hasTotp) {
+          const tag = document.createElement("span");
+          tag.textContent = "2FA";
+          tag.style.cssText =
+            "font-size:10px;font-weight:600;color:#7CCBA2;background:#1B3228;border:1px solid #2E8B62;border-radius:999px;padding:1px 6px;flex-shrink:0;";
+          btn.appendChild(tag);
+        }
+
+        btn.addEventListener("mousedown", async (e) => {
+          e.preventDefault();
+          lastFocusedInput = anchorInput;
+          try {
+            await browser.runtime.sendMessage({
+              type: kind === "totp" ? "FILL_ACTIVE_TAB_TOTP" : "FILL_ACTIVE_TAB",
+              entryId: m.id,
+            } satisfies ExtensionMessage);
+          } finally {
+            closeInlinePopover();
+          }
+        });
+
+        buttons.push(btn);
+        panel.appendChild(btn);
       }
-
-      btn.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        void browser.runtime
-          .sendMessage({
-            type: "FILL_ACTIVE_TAB",
-            entryId: m.id,
-          } satisfies ExtensionMessage)
-          .then(() => closeInlinePopover());
-      });
-
-      buttons.push(btn);
-      panel.appendChild(btn);
     }
   }
 
-  // Accion inline estilo Bitwarden: generar contraseña segura directamente en campos de contraseña
+  // Accion inline estilo Bitwarden: generar contraseña segura delegada al service worker (sin WASM en content.js)
   if (anchorInput.type === "password") {
     const divider = document.createElement("div");
     divider.style.cssText = "height:1px;background:#264236;margin:4px 0;";
@@ -244,25 +327,24 @@ async function openInlineAutofillPopover(anchorInput: HTMLInputElement): Promise
     genBtn.addEventListener("mouseenter", () => {
       highlightPopoverItem(buttons.indexOf(genBtn));
     });
-    genBtn.addEventListener("mousedown", (e) => {
+    genBtn.addEventListener("mousedown", async (e) => {
       e.preventDefault();
-      const pw = generatePassword({
-        length: 20,
-        uppercase: true,
-        lowercase: true,
-        digits: true,
-        symbols: true,
-      });
-      const fields = detectLoginFields(document);
-      fillInputSafely(anchorInput, pw);
-      if (fields.confirmPasswordInput && fields.confirmPasswordInput !== anchorInput) {
-        fillInputSafely(fields.confirmPasswordInput, pw);
+      try {
+        const genRes = (await browser.runtime.sendMessage({
+          type: "GENERATE_PASSWORD",
+        } satisfies ExtensionMessage)) as { ok?: boolean; password?: string } | undefined;
+        const pw = genRes?.password;
+        if (!pw) return;
+        const fields = detectLoginFields(document, anchorInput);
+        fillInputSafely(anchorInput, pw);
+        if (fields.confirmPasswordInput && fields.confirmPasswordInput !== anchorInput) {
+          fillInputSafely(fields.confirmPasswordInput, pw);
+        }
+        await copyWithAutoClear(pw, 30);
+        showInlineToast("Contraseña segura generada, rellenada y copiada.");
+      } finally {
+        closeInlinePopover();
       }
-      if (navigator.clipboard) {
-        void navigator.clipboard.writeText(pw).catch(() => undefined);
-      }
-      closeInlinePopover();
-      showInlineToast("Contraseña segura generada, rellenada y copiada.");
     });
     buttons.push(genBtn);
     panel.appendChild(genBtn);
@@ -275,12 +357,28 @@ async function openInlineAutofillPopover(anchorInput: HTMLInputElement): Promise
   activePopoverIndex = -1;
 }
 
-const trackedTriggers: Array<{ input: HTMLInputElement; reposition: () => void }> = [];
+interface TrackedTrigger {
+  input: HTMLInputElement;
+  host: HTMLElement;
+  reposition: () => void;
+}
+
+const trackedTriggers: TrackedTrigger[] = [];
+
+function cleanupDisconnectedTriggers(): void {
+  for (let i = trackedTriggers.length - 1; i >= 0; i--) {
+    const item = trackedTriggers[i]!;
+    if (!item.input.isConnected) {
+      item.host.remove();
+      trackedTriggers.splice(i, 1);
+    }
+  }
+}
 
 /**
  * Coloca el icono inline de Klaveo en el borde derecho del input (estilo Bitwarden) con seguimiento en scroll/resize.
  */
-function attachInlineTrigger(input: HTMLInputElement): void {
+function attachInlineTrigger(input: HTMLInputElement, kind: "login" | "totp"): void {
   if (input.dataset["klaveoInlineBound"]) return;
   input.dataset["klaveoInlineBound"] = "1";
 
@@ -290,8 +388,8 @@ function attachInlineTrigger(input: HTMLInputElement): void {
 
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.title = "Rellenar con Klaveo";
-  btn.setAttribute("aria-label", "Rellenar con Klaveo");
+  btn.title = kind === "totp" ? "Rellenar código 2FA con Klaveo" : "Rellenar con Klaveo";
+  btn.setAttribute("aria-label", btn.title);
   btn.style.cssText =
     "display:none;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:1px solid #2E8B62;background:#15271F;color:#7CCBA2;cursor:pointer;padding:0;";
   btn.innerHTML =
@@ -312,7 +410,10 @@ function attachInlineTrigger(input: HTMLInputElement): void {
     btn.style.display = "flex";
   };
 
-  input.addEventListener("focus", positionTrigger);
+  input.addEventListener("focus", () => {
+    lastFocusedInput = input;
+    positionTrigger();
+  });
   input.addEventListener("blur", () => {
     window.setTimeout(() => {
       if (document.activeElement !== input) {
@@ -340,12 +441,62 @@ function attachInlineTrigger(input: HTMLInputElement): void {
 
   btn.addEventListener("mousedown", (e) => {
     e.preventDefault();
-    void openInlineAutofillPopover(input);
+    void openInlineAutofillPopover(input, kind);
   });
 
   shadow.appendChild(btn);
   document.documentElement.appendChild(triggerHost);
-  trackedTriggers.push({ input, reposition: positionTrigger });
+  trackedTriggers.push({ input, host: triggerHost, reposition: positionTrigger });
+}
+
+let lastCapturedSignature = "";
+
+async function handleCredentialSubmission(anchor: HTMLInputElement | null): Promise<void> {
+  const detected = detectLoginFields(document, anchor);
+  const username = detected.usernameInput?.value.trim() ?? "";
+  const password = detected.passwordInput?.value ?? "";
+  if (!username || !password) return;
+
+  const currentUrl = window.location.href;
+  const sig = `${currentUrl}|${username}|${password.length}`;
+  if (sig === lastCapturedSignature) return;
+  lastCapturedSignature = sig;
+  window.setTimeout(() => {
+    if (lastCapturedSignature === sig) lastCapturedSignature = "";
+  }, 5000);
+
+  try {
+    const status = (await browser.runtime.sendMessage({
+      type: "CHECK_LOGIN_SAVE_STATUS",
+      url: currentUrl,
+      username,
+      password,
+    } satisfies ExtensionMessage)) as
+      | { action: "new" | "unchanged" | "ignore" }
+      | { action: "update"; entryId: string; name: string }
+      | undefined;
+
+    if (!status || status.action === "unchanged" || status.action === "ignore") return;
+    if (status.action === "update") {
+      showSaveOrUpdateBanner({
+        url: currentUrl,
+        username,
+        password,
+        mode: "update",
+        updateEntryId: status.entryId,
+        entryName: status.name,
+      });
+    } else {
+      showSaveOrUpdateBanner({
+        url: currentUrl,
+        username,
+        password,
+        mode: "new",
+      });
+    }
+  } catch {
+    // Ignorar fallo de comunicacion en medio de navegacion
+  }
 }
 
 export default defineContentScript({
@@ -367,7 +518,23 @@ export default defineContentScript({
       }
     });
 
+    // Detectar envios SPA sin <form> (clic en botones de envio cuando hay contraseña escrita)
+    document.addEventListener(
+      "click",
+      (e) => {
+        const target = e.target as HTMLElement | null;
+        const btn = target?.closest('button, input[type="submit"], [role="button"]');
+        if (!btn) return;
+        const detected = detectLoginFields(document, lastFocusedInput);
+        if (detected.passwordInput && detected.passwordInput.value.length > 0) {
+          void handleCredentialSubmission(detected.passwordInput);
+        }
+      },
+      true,
+    );
+
     const repositionAll = () => {
+      cleanupDisconnectedTriggers();
       for (const item of trackedTriggers) {
         item.reposition();
       }
@@ -375,59 +542,101 @@ export default defineContentScript({
     window.addEventListener("scroll", repositionAll, { passive: true, capture: true });
     window.addEventListener("resize", repositionAll, { passive: true });
 
+    let autofillOnLoadAttemptedUrl = "";
+    const tryAutofillOnPageLoad = async () => {
+      const currentUrl = window.location.href;
+      if (autofillOnLoadAttemptedUrl === currentUrl) return;
+      const detected = detectLoginFields(document);
+      if (!detected.passwordInput && !detected.usernameInput) return;
+      // Solo rellenar automaticamente si los campos estan vacios
+      if (detected.usernameInput?.value || detected.passwordInput?.value) return;
+
+      autofillOnLoadAttemptedUrl = currentUrl;
+      try {
+        const res = (await browser.runtime.sendMessage({
+          type: "REQUEST_AUTOFILL_ON_LOAD",
+          url: currentUrl,
+        } satisfies ExtensionMessage)) as
+          | {
+              shouldFill?: boolean;
+              username?: string;
+              password?: string;
+              totp?: string;
+              copyTotp?: boolean;
+              clipboardClearSeconds?: number;
+            }
+          | undefined;
+        if (!res?.shouldFill) return;
+        const fillResult = fillLoginFields(
+          { username: res.username, password: res.password, totp: res.totp },
+          document,
+        );
+        if (fillResult.filled) {
+          if (res.totp && res.copyTotp) {
+            await copyWithAutoClear(res.totp, res.clipboardClearSeconds);
+          }
+          showInlineToast("Credenciales rellenadas automáticamente por Klaveo.");
+        }
+      } catch {
+        // Ignorar fallo de SW al iniciar pagina
+      }
+    };
+
+    // Comprobar si hay un guardado pendiente tras redireccion de login
+    const checkPendingSaveBanner = async () => {
+      try {
+        const res = (await browser.runtime.sendMessage({
+          type: "GET_PENDING_SAVE",
+          url: window.location.href,
+        } satisfies ExtensionMessage)) as { pending?: PendingSaveCandidate | null } | undefined;
+        const p = res?.pending;
+        if (p) {
+          showSaveOrUpdateBanner({
+            url: p.url,
+            username: p.username,
+            password: p.password,
+            mode: p.mode,
+            updateEntryId: p.updateEntryId,
+            entryName: p.entryName,
+          });
+        }
+      } catch {
+        // Ignorar
+      }
+    };
+    void checkPendingSaveBanner();
+
     let scheduledScan = false;
     const scanAndAttach = () => {
       scheduledScan = false;
-      const detected = detectLoginFields(document);
-      if (detected.usernameInput) {
-        attachInlineTrigger(detected.usernameInput);
-      }
-      if (detected.passwordInput) {
-        attachInlineTrigger(detected.passwordInput);
-      }
-      if (detected.passwordInput && !detected.passwordInput.dataset["klaveoAttached"]) {
-        detected.passwordInput.dataset["klaveoAttached"] = "1";
-        const form = detected.passwordInput.form;
-        if (form) {
-          form.addEventListener("submit", () => {
-            const username = detected.usernameInput?.value.trim() ?? "";
-            const password = detected.passwordInput?.value ?? "";
-            if (!username || !password) return;
-            const currentUrl = window.location.href;
-            void browser.runtime
-              .sendMessage({
-                type: "CHECK_LOGIN_SAVE_STATUS",
-                url: currentUrl,
-                username,
-                password,
-              } satisfies ExtensionMessage)
-              .then((status: unknown) => {
-                const res = status as
-                  | { action: "new" | "unchanged" | "ignore" }
-                  | { action: "update"; entryId: string; name: string }
-                  | undefined;
-                if (!res || res.action === "unchanged" || res.action === "ignore") return;
-                if (res.action === "update") {
-                  showSaveOrUpdateBanner({
-                    url: currentUrl,
-                    username,
-                    password,
-                    mode: "update",
-                    updateEntryId: res.entryId,
-                    entryName: res.name,
-                  });
-                } else {
-                  showSaveOrUpdateBanner({
-                    url: currentUrl,
-                    username,
-                    password,
-                    mode: "new",
-                  });
-                }
-              })
-              .catch(() => undefined);
+      cleanupDisconnectedTriggers();
+      const { loginFields, totpFields } = collectAttachableFields(document);
+
+      for (const field of loginFields) {
+        attachInlineTrigger(field, "login");
+        if (field.type === "password" && !field.dataset["klaveoSubmitBound"]) {
+          field.dataset["klaveoSubmitBound"] = "1";
+          field.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && field.value.length > 0) {
+              void handleCredentialSubmission(field);
+            }
           });
+          const form = field.form;
+          if (form && !form.dataset["klaveoSubmitBound"]) {
+            form.dataset["klaveoSubmitBound"] = "1";
+            form.addEventListener("submit", () => {
+              void handleCredentialSubmission(field);
+            });
+          }
         }
+      }
+
+      for (const field of totpFields) {
+        attachInlineTrigger(field, "totp");
+      }
+
+      if (loginFields.length > 0) {
+        void tryAutofillOnPageLoad();
       }
     };
 
@@ -448,9 +657,7 @@ export default defineContentScript({
       }
 
       if (msg.type === "COPY_TO_CLIPBOARD") {
-        if (navigator.clipboard) {
-          await navigator.clipboard.writeText(msg.text).catch(() => undefined);
-        }
+        await copyWithAutoClear(msg.text, msg.clearAfterSeconds);
         showInlineToast(
           msg.label ? `${msg.label} copiado al portapapeles.` : "Copiado al portapapeles.",
         );
@@ -463,13 +670,11 @@ export default defineContentScript({
       }
 
       if (msg.type === "FILL_TOTP_ONLY") {
-        const filled = fillTotpCode(msg.code, document);
+        const filled = fillTotpCode(msg.code, document, lastFocusedInput);
         if (filled) {
           showInlineToast("Código 2FA rellenado por Klaveo.");
         } else {
-          if (navigator.clipboard) {
-            void navigator.clipboard.writeText(msg.code).catch(() => undefined);
-          }
+          await copyWithAutoClear(msg.code, msg.clipboardClearSeconds);
           showInlineToast("No se detectó campo 2FA; código copiado al portapapeles.");
         }
         return { filled };
@@ -494,19 +699,28 @@ export default defineContentScript({
         return { filled };
       }
 
+      if (msg.type === "FILL_IDENTITY") {
+        const filled = fillIdentityFields(msg.identity, document);
+        showInlineToast(
+          filled
+            ? "Datos de identidad rellenados por Klaveo."
+            : "No se detectaron campos de identidad visibles en esta página.",
+        );
+        return { filled };
+      }
+
       if (msg.type === "FILL_CREDENTIALS") {
-        const fields = detectLoginFields(document);
-        if (fields.usernameInput && msg.username) {
-          fillInputSafely(fields.usernameInput, msg.username);
+        const result = fillLoginFields(
+          { username: msg.username, password: msg.password, totp: msg.totp },
+          document,
+          lastFocusedInput,
+        );
+        if (!result.filled) {
+          showInlineToast("No se detectaron campos de inicio de sesión visibles en esta página.");
+          return { filled: false };
         }
-        if (fields.passwordInput && msg.password) {
-          fillInputSafely(fields.passwordInput, msg.password);
-        }
-        if (msg.totp) {
-          fillTotpCode(msg.totp, document);
-        }
-        if (msg.totp && navigator.clipboard) {
-          void navigator.clipboard.writeText(msg.totp).catch(() => undefined);
+        if (msg.totp && msg.copyTotp !== false) {
+          await copyWithAutoClear(msg.totp, msg.clipboardClearSeconds);
           showInlineToast("Credenciales rellenadas y código TOTP copiado.");
         } else {
           showInlineToast("Credenciales rellenadas por Klaveo.");
