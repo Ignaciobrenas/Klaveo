@@ -6,7 +6,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: "Klaveo — Gestor de contraseñas",
     description:
-      "Boveda zero-knowledge con autorrelleno seguro, generador y codigos TOTP para equipos.",
+      "Bóveda zero-knowledge con autorrelleno seguro de accesos, tarjetas e identidades, generador y códigos 2FA TOTP.",
     version: "1.0.0",
     icons: {
       16: "icon/16.png",
