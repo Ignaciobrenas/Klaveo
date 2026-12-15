@@ -6,6 +6,7 @@ import ReactDOM from "react-dom/client";
 import {
   AlertTriangle,
   ArrowLeft,
+  AtSign,
   Check,
   Clock,
   Copy,
@@ -14,11 +15,14 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Globe,
   History,
   IdCard,
+  ImageUp,
   KeyRound,
   Lock,
   LogOut,
+  PanelRightOpen,
   Pencil,
   Plus,
   QrCode,
@@ -26,6 +30,7 @@ import {
   Search,
   SendHorizontal,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   SquareArrowOutUpRight,
   Star,
@@ -71,6 +76,11 @@ import {
   type FillActionResponse,
   LOCAL_STORAGE_KEYS,
 } from "../../lib/messages";
+import {
+  generatePlusEmailAlias,
+  generateRandomHandle,
+} from "../../lib/domain-utils";
+import { decodeOtpUrisFromImageBlob } from "../../lib/qr-capture";
 import "../style.css";
 
 type PopupTab = "vault" | "totp" | "generator" | "settings";
@@ -107,6 +117,42 @@ function maskCardNumber(num: string): string {
   return `•••• •••• •••• ${clean.slice(-4)}`;
 }
 
+function getDisplayHost(rawUrl: string): { host: string; isHttps: boolean; isWeb: boolean } {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return {
+        host: u.hostname.replace(/^www\./, ""),
+        isHttps: u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1",
+        isWeb: true,
+      };
+    }
+  } catch {
+    // URL no web
+  }
+  return { host: "", isHttps: true, isWeb: false };
+}
+
+function renderColorizedSecret(secret: string): React.ReactNode {
+  return Array.from(secret).map((ch, idx) => {
+    if (/\d/.test(ch)) {
+      return (
+        <span key={idx} className="klaveo-pw-digit">
+          {ch}
+        </span>
+      );
+    }
+    if (/[^a-zA-Z0-9\s]/.test(ch)) {
+      return (
+        <span key={idx} className="klaveo-pw-symbol">
+          {ch}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{ch}</React.Fragment>;
+  });
+}
+
 function PopupApp() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
@@ -134,6 +180,7 @@ function PopupApp() {
 
   const [tab, setTab] = useState<PopupTab>("vault");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [healthOnly, setHealthOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [activeUrl, setActiveUrl] = useState("");
   const [matches, setMatches] = useState<ExtensionCipherEntry[]>([]);
@@ -180,8 +227,9 @@ function PopupApp() {
   const [quickIdCountry, setQuickIdCountry] = useState("");
   const [quickIdTaxId, setQuickIdTaxId] = useState("");
 
-  // Generador estilo Bitwarden con opciones completas e historial persistente
-  const [genMode, setGenMode] = useState<"password" | "passphrase">("password");
+  // Generador estilo Bitwarden con 3 modos (contraseña, frase, alias/usuario) e historial persistente
+  const [genMode, setGenMode] = useState<"password" | "passphrase" | "username">("password");
+  const [usernameKind, setUsernameKind] = useState<"alias" | "handle">("alias");
   const [genLength, setGenLength] = useState(20);
   const [genWords, setGenWords] = useState(5);
   const [genSeparator, setGenSeparator] = useState("-");
@@ -226,7 +274,8 @@ function PopupApp() {
   };
 
   const regenerateSecret = (opts?: {
-    mode?: "password" | "passphrase";
+    mode?: "password" | "passphrase" | "username";
+    userKind?: "alias" | "handle";
     len?: number;
     words?: number;
     separator?: string;
@@ -240,6 +289,7 @@ function PopupApp() {
     persist?: boolean;
   }) => {
     const mode = opts?.mode ?? genMode;
+    const uKind = opts?.userKind ?? usernameKind;
     const len = opts?.len ?? genLength;
     const words = opts?.words ?? genWords;
     const separator = opts?.separator ?? genSeparator;
@@ -253,20 +303,24 @@ function PopupApp() {
     const safeLower = !upper && !lower && !digits && !symbols ? true : lower;
 
     const next =
-      mode === "passphrase"
-        ? generatePassphrase({ words, separator, capitalize, includeNumber })
-        : generatePassword({
-            length: len,
-            uppercase: upper,
-            lowercase: safeLower,
-            digits,
-            symbols,
-            excludeAmbiguous: noAmbiguous,
-          });
+      mode === "username"
+        ? uKind === "alias"
+          ? generatePlusEmailAlias(email, activeUrl)
+          : generateRandomHandle()
+        : mode === "passphrase"
+          ? generatePassphrase({ words, separator, capitalize, includeNumber })
+          : generatePassword({
+              length: len,
+              uppercase: upper,
+              lowercase: safeLower,
+              digits,
+              symbols,
+              excludeAmbiguous: noAmbiguous,
+            });
     setGeneratedPw(next);
     pushGenHistory(next);
 
-    if (opts?.persist) {
+    if (opts?.persist && (mode === "password" || mode === "passphrase")) {
       void persistSettingsPatch({
         generator: {
           ...settings.generator,
@@ -486,6 +540,66 @@ function PopupApp() {
       height: 660,
     });
   };
+
+  const canOpenSidePanel =
+    typeof chrome !== "undefined" &&
+    Boolean((chrome as unknown as { sidePanel?: { open?: unknown } }).sidePanel?.open);
+
+  const openSidePanel = async () => {
+    try {
+      const sp = (
+        chrome as unknown as { sidePanel?: { open: (opts: { windowId: number }) => Promise<void> } }
+      ).sidePanel;
+      if (!sp?.open) return;
+      const win = await browser.windows.getLastFocused();
+      if (win?.id !== undefined) {
+        await sp.open({ windowId: win.id });
+        window.close();
+      }
+    } catch {
+      notify(isEn ? "Side panel unavailable in this window." : "Panel lateral no disponible aquí.", "danger");
+    }
+  };
+
+  const handleImportQrBlob = async (blob: Blob) => {
+    setCapturingQr(true);
+    try {
+      const uris = await decodeOtpUrisFromImageBlob(blob);
+      if (uris.length === 0) {
+        notify(t("auth2fa.qrNotFound"), "danger");
+        return;
+      }
+      const res = (await browser.runtime.sendMessage({
+        type: "IMPORT_OTP_URIS",
+        uris,
+        sourceUrl: activeUrl || undefined,
+      } satisfies ExtensionMessage)) as CaptureQrResponse;
+      if (res.captured > 0) {
+        await loadVaultState();
+        notify(t("auth2fa.qrCapturedToast", { count: res.captured }));
+      } else {
+        notify(t("auth2fa.qrNotFound"), "danger");
+      }
+    } finally {
+      setCapturingQr(false);
+    }
+  };
+
+  // Soporte Ctrl+V para pegar capturas de codigos QR directamente en la pestana 2FA
+  useEffect(() => {
+    if (!unlocked || tab !== "totp") return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find((i) => i.type.startsWith("image/"));
+      const blob = imgItem?.getAsFile();
+      if (blob) {
+        e.preventDefault();
+        void handleImportQrBlob(blob);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [unlocked, tab, activeUrl]);
 
   const resetFormFields = () => {
     setQuickName("");
@@ -847,7 +961,7 @@ function PopupApp() {
     }
   };
 
-  // Calculo de contraseñas reutilizadas para insignias de salud en tiempo real
+  // Calculo de contraseñas reutilizadas y salud global de la boveda
   const passwordCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of allItems) {
@@ -859,9 +973,27 @@ function PopupApp() {
     return counts;
   }, [allItems]);
 
+  const healthIssueIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of allItems) {
+      if (!item.data.login) continue;
+      const pw = item.data.login.password;
+      const weak = Boolean(pw && evaluatePasswordStrength(pw).score <= 1);
+      const reused = Boolean(pw && (passwordCounts.get(pw) ?? 0) > 1);
+      const http = item.data.login.uris.some((u) => isInsecureUrl(u.uri));
+      if (weak || reused || http) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [allItems, passwordCounts]);
+
+  const activeHostInfo = useMemo(() => getDisplayHost(activeUrl), [activeUrl]);
+
   const filteredAll = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allItems.filter((i) => {
+      if (healthOnly && !healthIssueIds.has(i.id)) return false;
       if (typeFilter !== "all" && i.type !== typeFilter) return false;
       if (!q) return true;
       return (
@@ -875,7 +1007,7 @@ function PopupApp() {
         i.data.notes.toLowerCase().includes(q)
       );
     });
-  }, [allItems, query, typeFilter]);
+  }, [allItems, query, typeFilter, healthOnly, healthIssueIds]);
 
   const favorites = useMemo(() => filteredAll.filter((i) => i.favorite), [filteredAll]);
   const totpItems = useMemo(
@@ -1172,18 +1304,18 @@ function PopupApp() {
   );
 
   // =========================================================================
-  // PANTALLA DE ACCESO / DESBLOQUEO (Estilo plano Bitwarden + soporte PIN)
+  // PANTALLA DE ACCESO / DESBLOQUEO (Arquitectura de precision Klaveo + PIN)
   // =========================================================================
   if (!unlocked) {
     return (
-      <div className="flex h-full flex-col bg-bg text-text overflow-y-auto">
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#264236] bg-[#15271F] px-3 text-[#E4EEE8]">
+      <div className="flex h-full w-full min-w-0 flex-col bg-bg text-text overflow-y-auto overflow-x-hidden">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#264236] border-t-2 border-t-[#FFD400] bg-[#15271F] px-3 text-[#E4EEE8]">
           <KlaveoLogo
             size={20}
             showWordmark
             wordmarkClassName="text-[#FFFFFF] font-semibold tracking-tight text-[15px]"
           />
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             <LocaleToggle
               locale={locale}
               onChange={(l) => void persistSettingsPatch({ locale: l })}
@@ -1197,16 +1329,47 @@ function PopupApp() {
           </div>
         </header>
 
-        <main className="flex flex-1 flex-col justify-between p-4">
-          <div className="rounded-panel border border-border bg-surface p-4 shadow-panel">
-            <h1 className="text-[16px] font-semibold text-text">
-              {authView === "unlock"
-                ? t("auth.unlockTitle")
-                : authView === "register"
-                  ? t("auth.createAccount")
-                  : t("auth.loginTitle")}
-            </h1>
-            {authView === "unlock" && email && <p className="mt-0.5 text-caption">{email}</p>}
+        <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-between p-4">
+          <div className="flex flex-col gap-3">
+            {/* Emblema arquitectonico de boveda sellada */}
+            <div className="klaveo-vault-card flex items-center justify-between gap-3 rounded-panel px-3.5 py-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-[#FFD400]/40 bg-[#0F1D17] text-[#FFD400]">
+                  <Lock className="h-4 w-4" strokeWidth={1.8} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-widest text-[#FFD400]">
+                    Zero-Knowledge Vault
+                  </div>
+                  <div className="truncate text-[12px] text-[#C5D6CC]">
+                    {authView === "unlock" && email
+                      ? email
+                      : isEn
+                        ? "Local Argon2id + AES-256-GCM"
+                        : "Cifrado local Argon2id + AES-256-GCM"}
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-pill border border-[#2E8B62]/60 bg-[#2E8B62]/20 px-2 py-0.5 font-mono text-[10px] text-[#7CCBA2]">
+                v2
+              </span>
+            </div>
+
+            <div className="rounded-panel border border-border bg-surface p-4 shadow-panel">
+              <div className="flex items-center justify-between gap-2">
+                <h1 className="text-[16px] font-semibold tracking-tight text-text">
+                  {authView === "unlock"
+                    ? t("auth.unlockTitle")
+                    : authView === "register"
+                      ? t("auth.createAccount")
+                      : t("auth.loginTitle")}
+                </h1>
+                {authView === "unlock" && hasPin && (
+                  <span className="rounded-pill border border-border bg-bg px-2 py-0.5 font-mono text-[10px] text-accent">
+                    {usePinMode ? "PIN" : "KDF"}
+                  </span>
+                )}
+              </div>
 
             {authError && (
               <div className="mt-3">
@@ -1352,6 +1515,7 @@ function PopupApp() {
               )}
             </div>
           </div>
+          </div>
 
           <div className="mt-3 flex items-center justify-between text-caption">
             <span>Argon2id · AES-256-GCM v2</span>
@@ -1372,11 +1536,11 @@ function PopupApp() {
   // BOVEDA DESBLOQUEADA (Estructura exacta de la extension Bitwarden)
   // =========================================================================
   return (
-    <div className="flex h-full flex-col bg-bg text-text">
-      {/* Cabecera superior fija verde bosque solido estilo Bitwarden */}
-      <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-[#264236] bg-[#15271F] px-2.5 text-[#E4EEE8]">
+    <div className="flex h-full w-full min-w-0 flex-col bg-bg text-text overflow-x-hidden">
+      {/* Cabecera superior fija verde bosque con linea dorada de precision Klaveo */}
+      <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-[#264236] border-t-2 border-t-[#FFD400] bg-[#15271F] px-2.5 text-[#E4EEE8]">
         {selectedItem || addingQuick ? (
-          <div className="flex flex-1 items-center justify-between">
+          <div className="flex flex-1 min-w-0 items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
@@ -1388,12 +1552,12 @@ function PopupApp() {
                 setRevealPass(false);
                 setRevealCard(false);
               }}
-              className="inline-flex items-center gap-1.5 rounded-control px-2 py-1 text-[13px] font-medium text-[#E4EEE8] hover:bg-[#1B3228] cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-control px-2 py-1 text-[12.5px] font-medium text-[#E4EEE8] hover:bg-[#1B3228] cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={1.6} />
               <span>{isEn ? "Back" : "Volver"}</span>
             </button>
-            <span className="truncate text-[13px] font-semibold">
+            <span className="min-w-0 truncate text-[13px] font-semibold">
               {addingQuick
                 ? t("vault.newItem")
                 : editingItem
@@ -1403,7 +1567,7 @@ function PopupApp() {
                   : selectedItem?.data.name}
             </span>
             {selectedItem && !editingItem ? (
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   title={isEn ? "Favorite" : "Favorito"}
@@ -1411,7 +1575,7 @@ function PopupApp() {
                   className="flex h-7 w-7 items-center justify-center rounded-control hover:bg-[#1B3228] cursor-pointer"
                 >
                   <Star
-                    className={`h-3.5 w-3.5 ${selectedItem.favorite ? "fill-[#7CCBA2] text-[#7CCBA2]" : "text-[#93AB9D]"}`}
+                    className={`h-3.5 w-3.5 ${selectedItem.favorite ? "fill-[#FFD400] text-[#FFD400]" : "text-[#93AB9D]"}`}
                     strokeWidth={1.6}
                   />
                 </button>
@@ -1425,12 +1589,12 @@ function PopupApp() {
                 </button>
               </div>
             ) : (
-              <div className="w-8" />
+              <div className="w-8 shrink-0" />
             )}
           </div>
         ) : (
           <>
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#93AB9D]"
                 strokeWidth={1.6}
@@ -1440,8 +1604,14 @@ function PopupApp() {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && filteredAll.length > 0) {
+                    e.preventDefault();
+                    setSelectedItemId(filteredAll[0]!.id);
+                  }
+                }}
                 placeholder={t("vault.searchPlaceholder")}
-                className="h-8 w-full rounded-control border border-[#264236] bg-[#0F1D17] pl-8 pr-2 text-[12.5px] text-[#E4EEE8] placeholder:text-[#93AB9D] focus:border-[#7CCBA2] focus:outline-none"
+                className="h-8 w-full min-w-0 rounded-control border border-[#264236] bg-[#0F1D17] pl-8 pr-2 text-[12.5px] text-[#E4EEE8] placeholder:text-[#93AB9D] focus:border-[#FFD400]/70 focus:outline-none"
               />
             </div>
             <button
@@ -1449,16 +1619,27 @@ function PopupApp() {
               onClick={openQuickAdd}
               aria-label={t("vault.newItem")}
               title={t("vault.newItem")}
-              className="flex h-8 w-8 items-center justify-center rounded-control bg-[#2E8B62] text-white hover:bg-[#37A173] cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-[#2E8B62] text-white hover:bg-[#37A173] cursor-pointer"
             >
               <Plus className="h-4 w-4" strokeWidth={2} />
             </button>
+            {canOpenSidePanel && (
+              <button
+                type="button"
+                onClick={() => void openSidePanel()}
+                aria-label={isEn ? "Open in side panel" : "Abrir en panel lateral"}
+                title={isEn ? "Open in side panel" : "Abrir en panel lateral persistente"}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-[#C5D6CC] hover:bg-[#1B3228] hover:text-[#FFD400] cursor-pointer"
+              >
+                <PanelRightOpen className="h-3.5 w-3.5" strokeWidth={1.6} />
+              </button>
+            )}
             <button
               type="button"
               onClick={openPopout}
               aria-label={isEn ? "Pop out window" : "Abrir en ventana"}
               title={isEn ? "Pop out window" : "Abrir en ventana independiente"}
-              className="flex h-8 w-8 items-center justify-center rounded-control text-[#C5D6CC] hover:bg-[#1B3228] hover:text-white cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-[#C5D6CC] hover:bg-[#1B3228] hover:text-white cursor-pointer"
             >
               <SquareArrowOutUpRight className="h-3.5 w-3.5" strokeWidth={1.6} />
             </button>
@@ -1470,13 +1651,38 @@ function PopupApp() {
               }}
               aria-label={t("vault.lock")}
               title={t("vault.lock")}
-              className="flex h-8 w-8 items-center justify-center rounded-control text-[#C5D6CC] hover:bg-[#1B3228] hover:text-white cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-[#C5D6CC] hover:bg-[#1B3228] hover:text-white cursor-pointer"
             >
               <Lock className="h-3.5 w-3.5" strokeWidth={1.6} />
             </button>
           </>
         )}
       </header>
+
+      {/* Franja contextual del sitio activo (TLS + dominio + contador) */}
+      {!selectedItem && !addingQuick && tab === "vault" && activeHostInfo.isWeb && (
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-surface/80 px-3 py-1.5 text-[11px]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            {activeHostInfo.isHttps ? (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.8} />
+            ) : (
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warning" strokeWidth={1.8} />
+            )}
+            <span className="truncate font-mono text-[11.5px] font-medium text-text">
+              {activeHostInfo.host}
+            </span>
+          </span>
+          <span
+            className={`shrink-0 rounded-pill border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+              matches.length > 0
+                ? "border-primary/40 bg-primary/15 text-accent"
+                : "border-border bg-bg text-muted"
+            }`}
+          >
+            {matches.length} {isEn ? "match" : matches.length === 1 ? "acceso" : "accesos"}
+          </span>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -1513,7 +1719,8 @@ function PopupApp() {
       )}
 
       {/* Contenido principal desplazable */}
-      <main className="flex-1 overflow-y-auto p-3">
+      <main className="flex-1 overflow-y-auto overflow-x-hidden p-3">
+        <div className="mx-auto w-full max-w-2xl">
         {/* 1. FORMULARIO DE ALTA RAPIDA (Acceso, Tarjeta, Identidad o Nota) */}
         {addingQuick ? (
           <div className="rounded-panel border border-border bg-surface p-3.5 shadow-panel">
@@ -1646,7 +1853,9 @@ function PopupApp() {
                       <div className="min-w-0 flex-1">
                         <div className="text-[11px] text-muted">{t("vault.password")}</div>
                         <div className="truncate font-mono text-[13px] text-text">
-                          {revealPass ? selectedItem.data.login.password : "••••••••••••••"}
+                          {revealPass
+                            ? renderColorizedSecret(selectedItem.data.login.password)
+                            : "••••••••••••••"}
                         </div>
                       </div>
                       <div className="flex items-center gap-0.5">
@@ -1730,56 +1939,80 @@ function PopupApp() {
               )}
 
               {selectedItem.data.card && (
-                <div className="divide-y divide-border rounded-panel border border-border bg-surface overflow-hidden">
-                  <div className="flex items-center justify-between px-3 py-2.5">
-                    <div>
-                      <div className="text-[11px] text-muted">
-                        {isEn ? "Number" : "Número"} {selectedItem.data.card.brand ? `· ${selectedItem.data.card.brand}` : ""}
-                      </div>
-                      <div className="font-mono text-[13px] text-text">
-                        {revealCard
-                          ? selectedItem.data.card.number
-                          : maskCardNumber(selectedItem.data.card.number)}
-                      </div>
+                <div className="flex flex-col gap-2.5">
+                  {/* Tarjeta visual estilo hardware Klaveo */}
+                  <div className="klaveo-vault-card rounded-panel p-4 shadow-panel">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex h-6 w-9 items-center justify-center rounded border border-[#FFD400]/50 bg-[#FFD400]/15">
+                        <span className="h-3 w-5 rounded-sm border border-[#FFD400]/70" />
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold uppercase tracking-widest text-[#FFD400]">
+                        {selectedItem.data.card.brand || "CARD"}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setRevealCard((v) => !v)}
-                        className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
-                      >
-                        {revealCard ? (
-                          <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copyText("Tarjeta", selectedItem.data.card!.number)}
-                        className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
-                      >
-                        <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
-                      </button>
+                    <div className="mt-4 font-mono text-[15px] font-semibold tracking-widest text-white">
+                      {revealCard
+                        ? selectedItem.data.card.number.replace(/(\d{4})(?=\d)/g, "$1 ")
+                        : maskCardNumber(selectedItem.data.card.number)}
+                    </div>
+                    <div className="mt-4 flex items-end justify-between gap-2 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="text-[9.5px] uppercase tracking-wider text-[#93AB9D]">
+                          {isEn ? "Cardholder" : "Titular"}
+                        </div>
+                        <div className="truncate font-medium text-[#E4EEE8]">
+                          {selectedItem.data.card.cardholderName || "—"}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-end gap-3 font-mono">
+                        <div>
+                          <div className="text-[9.5px] uppercase tracking-wider text-[#93AB9D]">
+                            {isEn ? "Exp" : "Cad"}
+                          </div>
+                          <div className="text-[#E4EEE8]">
+                            {selectedItem.data.card.expMonth}/{selectedItem.data.card.expYear}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[9.5px] uppercase tracking-wider text-[#93AB9D]">CVV</div>
+                          <div className="text-[#FFD400]">
+                            {revealCard ? selectedItem.data.card.code : "•••"}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between px-3 py-2.5">
-                    <div>
-                      <div className="text-[11px] text-muted">
-                        {isEn ? "Expiry / CVV" : "Caducidad / CVV"}
-                      </div>
-                      <div className="font-mono text-[13px] text-text">
-                        {selectedItem.data.card.expMonth}/{selectedItem.data.card.expYear} ·{" "}
-                        {revealCard ? selectedItem.data.card.code : "•••"}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => copyText("CVV", selectedItem.data.card!.code)}
-                      className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      className="flex-1"
+                      onClick={() => setRevealCard((v) => !v)}
+                    >
+                      {revealCard ? (
+                        <EyeOff className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      )}
+                      {revealCard ? (isEn ? "Hide" : "Ocultar") : isEn ? "Reveal" : "Mostrar"}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      onClick={() => copyText("Tarjeta", selectedItem.data.card!.number)}
                     >
                       <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
-                    </button>
+                      {isEn ? "Number" : "Número"}
+                    </Button>
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      onClick={() => copyText("CVV", selectedItem.data.card!.code)}
+                    >
+                      <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
+                      CVV
+                    </Button>
                   </div>
                 </div>
               )}
@@ -1970,9 +2203,33 @@ function PopupApp() {
           )
         ) : (
           <>
-            {/* TAB 1: BOVEDA (Sugerencias de autorrelleno + Favoritos + Todos) */}
+            {/* TAB 1: BOVEDA (Salud + Sugerencias + Favoritos + Todos) */}
             {tab === "vault" && (
               <div className="flex flex-col gap-3.5">
+                {healthIssueIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHealthOnly((v) => !v)}
+                    className={`flex items-center justify-between gap-2 rounded-card border px-3 py-2 text-left text-[12px] transition-colors cursor-pointer ${
+                      healthOnly
+                        ? "border-warning bg-warning/15 text-warning font-semibold"
+                        : "border-warning/35 bg-surface text-text hover:bg-raised/60"
+                    }`}
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning" strokeWidth={1.8} />
+                      <span className="truncate">
+                        {isEn
+                          ? `${healthIssueIds.size} item(s) need security review`
+                          : `${healthIssueIds.size} elemento(s) requieren revisión de seguridad`}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-mono text-[10.5px] uppercase text-warning">
+                      {healthOnly ? (isEn ? "Clear" : "Ver todo") : isEn ? "Filter" : "Revisar"}
+                    </span>
+                  </button>
+                )}
+
                 {/* Seccion 1: Sugerencias de autorrelleno para la pestana activa */}
                 <section>
                   <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -2193,16 +2450,37 @@ function PopupApp() {
             {/* TAB 2: 2FA / AUTENTICADOR TOTP */}
             {tab === "totp" && (
               <div className="flex flex-col gap-2.5">
-                <Button
-                  size="compact"
-                  variant="secondary"
-                  loading={capturingQr}
-                  onClick={() => void handleCapturePageQr()}
-                  className="w-full"
-                >
-                  <QrCode className="h-3.5 w-3.5" strokeWidth={1.6} />
-                  {t("auth2fa.capturePageQr")}
-                </Button>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    size="compact"
+                    variant="secondary"
+                    loading={capturingQr}
+                    onClick={() => void handleCapturePageQr()}
+                    className="w-full"
+                  >
+                    <QrCode className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                    <span className="truncate">{isEn ? "Scan page QR" : "Capturar QR"}</span>
+                  </Button>
+                  <Button
+                    size="compact"
+                    variant="secondary"
+                    loading={capturingQr}
+                    onClick={() => {
+                      const input = document.createElement("input");
+                      input.type = "file";
+                      input.accept = "image/*";
+                      input.onchange = () => {
+                        const file = input.files?.[0];
+                        if (file) void handleImportQrBlob(file);
+                      };
+                      input.click();
+                    }}
+                    className="w-full"
+                  >
+                    <ImageUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} />
+                    <span className="truncate">{isEn ? "Upload / Paste" : "Subir / Ctrl+V"}</span>
+                  </Button>
+                </div>
 
                 {totpItems.length === 0 ? (
                   <div className="rounded-card border border-border bg-surface px-3 py-6 text-center text-[12px] text-muted">
@@ -2213,6 +2491,7 @@ function PopupApp() {
                   <div className="divide-y divide-border rounded-card border border-border bg-surface overflow-hidden">
                     {totpItems.map((item) => {
                       const state = totpMap[item.id];
+                      const urgent = Boolean(state && state.remaining <= 5);
                       const formatted = state
                         ? `${state.code.slice(0, 3)} ${state.code.slice(3)}`
                         : "--- ---";
@@ -2234,7 +2513,11 @@ function PopupApp() {
                               <div className="truncate text-[12px] font-medium text-text">
                                 {item.data.name}
                               </div>
-                              <div className="text-[16px] font-semibold tracking-widest text-accent text-secret">
+                              <div
+                                className={`text-[16px] font-semibold tracking-widest text-secret ${
+                                  urgent ? "text-warning" : "text-accent"
+                                }`}
+                              >
                                 {formatted}
                               </div>
                               {nextFormatted && (
@@ -2244,7 +2527,7 @@ function PopupApp() {
                               )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
                               title={t("ext.fill")}
@@ -2270,22 +2553,22 @@ function PopupApp() {
               </div>
             )}
 
-            {/* TAB 3: GENERADOR (Opciones completas persistentes + Historial) */}
+            {/* TAB 3: GENERADOR (3 modos: Contraseña, Frase, Alias + Historial) */}
             {tab === "generator" && (
               <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="grid flex-1 grid-cols-2 gap-1 rounded-control border border-border bg-surface p-0.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="grid flex-1 min-w-0 grid-cols-3 gap-0.5 rounded-control border border-border bg-surface p-0.5">
                     <button
                       type="button"
                       onClick={() => {
                         setGenMode("password");
                         regenerateSecret({ mode: "password", persist: true });
                       }}
-                      className={`h-7 rounded-control text-[12px] font-medium cursor-pointer ${
+                      className={`h-7 truncate rounded-control px-1 text-[11.5px] font-medium cursor-pointer ${
                         genMode === "password" ? "bg-primary text-white" : "text-muted hover:text-text"
                       }`}
                     >
-                      {t("gen.modePassword")}
+                      {isEn ? "Password" : "Contraseña"}
                     </button>
                     <button
                       type="button"
@@ -2293,18 +2576,30 @@ function PopupApp() {
                         setGenMode("passphrase");
                         regenerateSecret({ mode: "passphrase", persist: true });
                       }}
-                      className={`h-7 rounded-control text-[12px] font-medium cursor-pointer ${
+                      className={`h-7 truncate rounded-control px-1 text-[11.5px] font-medium cursor-pointer ${
                         genMode === "passphrase" ? "bg-primary text-white" : "text-muted hover:text-text"
                       }`}
                     >
-                      {t("gen.modePassphrase")}
+                      {isEn ? "Passphrase" : "Frase"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGenMode("username");
+                        regenerateSecret({ mode: "username" });
+                      }}
+                      className={`h-7 truncate rounded-control px-1 text-[11.5px] font-medium cursor-pointer ${
+                        genMode === "username" ? "bg-primary text-white" : "text-muted hover:text-text"
+                      }`}
+                    >
+                      {isEn ? "Username" : "Alias"}
                     </button>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowGenHistory((v) => !v)}
-                    title={isEn ? "Password history" : "Historial de contraseñas"}
-                    className={`flex h-8 w-8 items-center justify-center rounded-control border cursor-pointer ${
+                    title={isEn ? "Generator history" : "Historial del generador"}
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-control border cursor-pointer ${
                       showGenHistory
                         ? "border-primary bg-primary text-white"
                         : "border-border bg-surface text-muted hover:text-text"
@@ -2344,7 +2639,7 @@ function PopupApp() {
                     </div>
                     {genHistory.length === 0 ? (
                       <div className="p-4 text-center text-[12px] text-muted">
-                        {isEn ? "No generated passwords yet." : "Aún no hay contraseñas generadas."}
+                        {isEn ? "No generated values yet." : "Aún no hay valores generados."}
                       </div>
                     ) : (
                       <div className="divide-y divide-border">
@@ -2370,15 +2665,24 @@ function PopupApp() {
                   </div>
                 ) : (
                   <>
-                    <div className="rounded-card border border-border bg-surface p-3 text-secret break-all text-[15px] text-accent">
-                      {generatedPw}
+                    <div className="rounded-card border border-border bg-surface p-3.5 text-secret break-all text-[15px] leading-relaxed text-text">
+                      {genMode === "username" ? (
+                        <span className="text-accent">{generatedPw}</span>
+                      ) : (
+                        renderColorizedSecret(generatedPw)
+                      )}
                     </div>
 
                     <div className="flex gap-2">
                       <Button
                         className="flex-1"
                         size="compact"
-                        onClick={() => copyText(t("vault.password"), generatedPw)}
+                        onClick={() =>
+                          copyText(
+                            genMode === "username" ? t("vault.username") : t("vault.password"),
+                            generatedPw,
+                          )
+                        }
                       >
                         <Copy className="h-3.5 w-3.5" strokeWidth={1.6} />
                         {t("common.copy")}
@@ -2394,134 +2698,182 @@ function PopupApp() {
                     </div>
 
                     <div className="rounded-card border border-border bg-surface p-3 flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between text-[12px]">
-                        <span className="text-muted">
-                          {genMode === "password" ? t("gen.length") : t("gen.words")}
-                        </span>
-                        <span className="font-semibold text-text text-secret">
-                          {genMode === "password" ? genLength : genWords}
-                        </span>
-                      </div>
-                      {genMode === "password" ? (
+                      {genMode === "username" ? (
                         <>
-                          <input
-                            type="range"
-                            min={8}
-                            max={64}
-                            value={genLength}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              setGenLength(v);
-                              regenerateSecret({ len: v, persist: true });
-                            }}
-                            className="w-full accent-[#2E8B62]"
-                          />
-                          <div className="grid grid-cols-2 gap-2 pt-1">
-                            <Checkbox
-                              checked={genUpper}
-                              onCheckedChange={(v) => {
-                                setGenUpper(v);
-                                regenerateSecret({ upper: v, persist: true });
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUsernameKind("alias");
+                                regenerateSecret({ mode: "username", userKind: "alias" });
                               }}
-                              label="A-Z"
-                            />
-                            <Checkbox
-                              checked={genLower}
-                              onCheckedChange={(v) => {
-                                setGenLower(v);
-                                regenerateSecret({ lower: v, persist: true });
+                              className={`flex items-center justify-center gap-1.5 rounded-control border px-2 py-2 text-[12px] font-medium cursor-pointer ${
+                                usernameKind === "alias"
+                                  ? "border-primary bg-primary/15 text-accent"
+                                  : "border-border bg-bg text-muted hover:text-text"
+                              }`}
+                            >
+                              <AtSign className="h-3.5 w-3.5" strokeWidth={1.6} />
+                              {isEn ? "Plus email alias" : "Alias +sitio"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUsernameKind("handle");
+                                regenerateSecret({ mode: "username", userKind: "handle" });
                               }}
-                              label="a-z"
-                            />
-                            <Checkbox
-                              checked={genDigits}
-                              onCheckedChange={(v) => {
-                                setGenDigits(v);
-                                regenerateSecret({ digits: v, persist: true });
-                              }}
-                              label="0-9"
-                            />
-                            <Checkbox
-                              checked={genSymbols}
-                              onCheckedChange={(v) => {
-                                setGenSymbols(v);
-                                regenerateSecret({ symbols: v, persist: true });
-                              }}
-                              label="!@#$%^&*"
-                            />
-                            <Checkbox
-                              checked={genNoAmbiguous}
-                              onCheckedChange={(v) => {
-                                setGenNoAmbiguous(v);
-                                regenerateSecret({ noAmbiguous: v, persist: true });
-                              }}
-                              label={isEn ? "Avoid ambiguous" : "Sin ambiguos"}
-                            />
+                              className={`flex items-center justify-center gap-1.5 rounded-control border px-2 py-2 text-[12px] font-medium cursor-pointer ${
+                                usernameKind === "handle"
+                                  ? "border-primary bg-primary/15 text-accent"
+                                  : "border-border bg-bg text-muted hover:text-text"
+                              }`}
+                            >
+                              <Globe className="h-3.5 w-3.5" strokeWidth={1.6} />
+                              {isEn ? "Random handle" : "Usuario aleatorio"}
+                            </button>
                           </div>
+                          <p className="text-[11px] text-muted">
+                            {usernameKind === "alias"
+                              ? isEn
+                                ? "Uses your vault email + active website tag so you can trace spam leaks."
+                                : "Usa tu correo + etiqueta del sitio activo para rastrear filtraciones o spam."
+                              : isEn
+                                ? "Generates a unique readable handle with WebCrypto randomness."
+                                : "Genera un identificador único legible con entropía criptográfica WebCrypto."}
+                          </p>
                         </>
                       ) : (
                         <>
-                          <input
-                            type="range"
-                            min={3}
-                            max={10}
-                            value={genWords}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              setGenWords(v);
-                              regenerateSecret({ words: v, persist: true });
-                            }}
-                            className="w-full accent-[#2E8B62]"
-                          />
-                          <div className="flex items-center justify-between gap-2 text-[12px]">
-                            <span className="text-muted">{t("gen.separator")}</span>
-                            <div className="flex gap-1">
-                              {["-", ".", "_", " "].map((sep) => (
-                                <button
-                                  key={sep}
-                                  type="button"
-                                  onClick={() => {
-                                    setGenSeparator(sep);
-                                    regenerateSecret({ separator: sep, persist: true });
-                                  }}
-                                  className={`h-6 w-7 rounded border font-mono text-[11px] cursor-pointer ${
-                                    genSeparator === sep
-                                      ? "border-primary bg-primary text-white"
-                                      : "border-border bg-bg text-muted"
-                                  }`}
-                                >
-                                  {sep === " " ? "␣" : sep}
-                                </button>
-                              ))}
-                            </div>
+                          <div className="flex items-center justify-between text-[12px]">
+                            <span className="text-muted">
+                              {genMode === "password" ? t("gen.length") : t("gen.words")}
+                            </span>
+                            <span className="font-semibold text-text text-secret">
+                              {genMode === "password" ? genLength : genWords}
+                            </span>
                           </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <Checkbox
-                              checked={genCapitalize}
-                              onCheckedChange={(v) => {
-                                setGenCapitalize(v);
-                                regenerateSecret({ capitalize: v, persist: true });
-                              }}
-                              label={t("gen.capitalize")}
-                            />
-                            <Checkbox
-                              checked={genIncludeNumber}
-                              onCheckedChange={(v) => {
-                                setGenIncludeNumber(v);
-                                regenerateSecret({ includeNumber: v, persist: true });
-                              }}
-                              label={t("gen.includeNumber")}
-                            />
+                          {genMode === "password" ? (
+                            <>
+                              <input
+                                type="range"
+                                min={8}
+                                max={64}
+                                value={genLength}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  setGenLength(v);
+                                  regenerateSecret({ len: v, persist: true });
+                                }}
+                                className="w-full accent-[#2E8B62]"
+                              />
+                              <div className="grid grid-cols-2 gap-2 pt-1">
+                                <Checkbox
+                                  checked={genUpper}
+                                  onCheckedChange={(v) => {
+                                    setGenUpper(v);
+                                    regenerateSecret({ upper: v, persist: true });
+                                  }}
+                                  label="A-Z"
+                                />
+                                <Checkbox
+                                  checked={genLower}
+                                  onCheckedChange={(v) => {
+                                    setGenLower(v);
+                                    regenerateSecret({ lower: v, persist: true });
+                                  }}
+                                  label="a-z"
+                                />
+                                <Checkbox
+                                  checked={genDigits}
+                                  onCheckedChange={(v) => {
+                                    setGenDigits(v);
+                                    regenerateSecret({ digits: v, persist: true });
+                                  }}
+                                  label="0-9"
+                                />
+                                <Checkbox
+                                  checked={genSymbols}
+                                  onCheckedChange={(v) => {
+                                    setGenSymbols(v);
+                                    regenerateSecret({ symbols: v, persist: true });
+                                  }}
+                                  label="!@#$%^&*"
+                                />
+                                <Checkbox
+                                  checked={genNoAmbiguous}
+                                  onCheckedChange={(v) => {
+                                    setGenNoAmbiguous(v);
+                                    regenerateSecret({ noAmbiguous: v, persist: true });
+                                  }}
+                                  label={isEn ? "Avoid ambiguous" : "Sin ambiguos"}
+                                />
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <input
+                                type="range"
+                                min={3}
+                                max={10}
+                                value={genWords}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value);
+                                  setGenWords(v);
+                                  regenerateSecret({ words: v, persist: true });
+                                }}
+                                className="w-full accent-[#2E8B62]"
+                              />
+                              <div className="flex items-center justify-between gap-2 text-[12px]">
+                                <span className="text-muted">{t("gen.separator")}</span>
+                                <div className="flex gap-1">
+                                  {["-", ".", "_", " "].map((sep) => (
+                                    <button
+                                      key={sep}
+                                      type="button"
+                                      onClick={() => {
+                                        setGenSeparator(sep);
+                                        regenerateSecret({ separator: sep, persist: true });
+                                      }}
+                                      className={`h-6 w-7 rounded border font-mono text-[11px] cursor-pointer ${
+                                        genSeparator === sep
+                                          ? "border-primary bg-primary text-white"
+                                          : "border-border bg-bg text-muted"
+                                      }`}
+                                    >
+                                      {sep === " " ? "␣" : sep}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <Checkbox
+                                  checked={genCapitalize}
+                                  onCheckedChange={(v) => {
+                                    setGenCapitalize(v);
+                                    regenerateSecret({ capitalize: v, persist: true });
+                                  }}
+                                  label={t("gen.capitalize")}
+                                />
+                                <Checkbox
+                                  checked={genIncludeNumber}
+                                  onCheckedChange={(v) => {
+                                    setGenIncludeNumber(v);
+                                    regenerateSecret({ includeNumber: v, persist: true });
+                                  }}
+                                  label={t("gen.includeNumber")}
+                                />
+                              </div>
+                            </>
+                          )}
+                          <div className="flex items-center justify-between border-t border-border pt-2 text-[11px] text-muted">
+                            <span>{t("gen.estimatedStrength")}</span>
+                            <span className="font-semibold text-accent">
+                              {evaluatePasswordStrength(generatedPw).label} (
+                              {evaluatePasswordStrength(generatedPw).score}/4)
+                            </span>
                           </div>
                         </>
                       )}
-                      <div className="flex items-center justify-between border-t border-border pt-2 text-[11px] text-muted">
-                        <span>{t("gen.estimatedStrength")}</span>
-                        <span className="font-semibold text-accent">
-                          {evaluatePasswordStrength(generatedPw).label} (
-                          {evaluatePasswordStrength(generatedPw).score}/4)
-                        </span>
-                      </div>
                     </div>
                   </>
                 )}
@@ -2625,9 +2977,10 @@ function PopupApp() {
             )}
           </>
         )}
+        </div>
       </main>
 
-      {/* Barra inferior de 4 pestanas exacta estilo Bitwarden */}
+      {/* Barra inferior de 4 pestanas con acento dorado Klaveo */}
       <nav className="grid h-13 shrink-0 grid-cols-4 border-t border-border bg-surface text-[11px]">
         {(
           [
@@ -2650,14 +3003,14 @@ function PopupApp() {
                 setConfirmDelete(false);
                 setTab(item.id);
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-2 transition-colors cursor-pointer ${
+              className={`flex min-w-0 flex-col items-center justify-center gap-0.5 py-2 transition-colors cursor-pointer ${
                 active
-                  ? "border-t-2 border-primary text-accent font-semibold"
+                  ? "border-t-2 border-[#FFD400] text-text font-semibold"
                   : "border-t-2 border-transparent text-muted hover:text-text"
               }`}
             >
-              <Icon className="h-4 w-4" strokeWidth={1.7} />
-              <span>{item.label}</span>
+              <Icon className={`h-4 w-4 ${active ? "text-accent" : ""}`} strokeWidth={1.7} />
+              <span className="truncate max-w-full px-1">{item.label}</span>
             </button>
           );
         })}

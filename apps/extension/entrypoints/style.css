@@ -59,6 +59,23 @@
   background: var(--primary);
 }
 
+/* Soporte responsivo inteligente: 380x600 en popup nativo, 100% fluido en Side Panel estrecho o Popout amplio */
+html.klaveo-popup-root,
+body.klaveo-popup-body {
+  width: 380px;
+  height: 600px;
+  overflow: hidden;
+}
+
+@media (max-width: 379px), (min-width: 401px) {
+  html.klaveo-popup-root,
+  body.klaveo-popup-body {
+    width: 100%;
+    height: 100vh;
+    min-width: 0;
+  }
+}
+
 /* Soporte explicito para Windows High Contrast / Forced Colors */
 @media (forced-colors: active) {
   .klaveo-vault-card,
