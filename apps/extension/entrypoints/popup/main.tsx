@@ -3028,6 +3028,58 @@ function PopupApp() {
   );
 }
 
+// Detectar contexto real de ejecucion MV3 (Popout, Side Panel, Tab vs Popup nativo 380x600)
+(() => {
+  const rootEl = document.documentElement;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("popout") === "1" || params.get("mode") === "sidepanel") {
+    rootEl.classList.add("klaveo-fluid");
+    return;
+  }
+  const ch = (
+    globalThis as unknown as {
+      chrome?: {
+        extension?: { getViews?: (opts: { type: string }) => Window[] };
+        runtime?: {
+          getContexts?: (filter: { documentUrls?: string[] }) => Promise<Array<{ contextType?: string }>>;
+        };
+      };
+    }
+  ).chrome;
+  // Si esta ventana exacta es el popup nativo de la barra, mantener siempre 380x600 fijo
+  try {
+    const popupViews = ch?.extension?.getViews?.({ type: "popup" });
+    if (Array.isArray(popupViews) && popupViews.includes(window)) {
+      return;
+    }
+  } catch {
+    // Continuar con deteccion por getContexts / tabs
+  }
+  if (typeof ch?.runtime?.getContexts === "function") {
+    void ch.runtime
+      .getContexts({ documentUrls: [window.location.href] })
+      .then((contexts) => {
+        const isFluidContext = contexts.some(
+          (c) => c.contextType === "SIDE_PANEL" || c.contextType === "TAB",
+        );
+        if (isFluidContext) {
+          rootEl.classList.add("klaveo-fluid");
+        }
+      })
+      .catch(() => undefined);
+    return;
+  }
+  // Fallback para Firefox (Sidebar / Tab)
+  void browser.tabs
+    ?.getCurrent?.()
+    .then((tab) => {
+      if (tab?.id !== undefined || window.innerHeight > 620) {
+        rootEl.classList.add("klaveo-fluid");
+      }
+    })
+    .catch(() => undefined);
+})();
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <KlaveoMotionProvider>
