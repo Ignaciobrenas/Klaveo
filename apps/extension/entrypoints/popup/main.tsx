@@ -394,6 +394,22 @@ function PopupApp() {
         // Ignorar
       }
     })();
+
+    const onStorageChange = (
+      changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+      areaName: string,
+    ) => {
+      if (
+        areaName === "local" &&
+        (changes[LOCAL_STORAGE_KEYS.PIN_RECORD] || changes[LOCAL_STORAGE_KEYS.SETTINGS])
+      ) {
+        void loadVaultState();
+      }
+    };
+    browser.storage.onChanged.addListener(onStorageChange);
+    return () => {
+      browser.storage.onChanged.removeListener(onStorageChange);
+    };
   }, []);
 
   // Atajos de teclado dentro del popup (Ctrl+K o / para buscar, Escape para volver)
@@ -1450,9 +1466,7 @@ function PopupApp() {
               type="button"
               onClick={async () => {
                 await browser.runtime.sendMessage({ type: "LOCK_VAULT" } satisfies ExtensionMessage);
-                setUnlocked(false);
-                setAuthView("unlock");
-                setUsePinMode(hasPin);
+                await loadVaultState();
               }}
               aria-label={t("vault.lock")}
               title={t("vault.lock")}
@@ -2591,9 +2605,7 @@ function PopupApp() {
                       await browser.runtime.sendMessage({
                         type: "LOCK_VAULT",
                       } satisfies ExtensionMessage);
-                      setUnlocked(false);
-                      setAuthView("unlock");
-                      setUsePinMode(hasPin);
+                      await loadVaultState();
                     }}
                     className="flex w-full items-center justify-between px-3 py-2.5 text-left hover:bg-raised cursor-pointer"
                   >

@@ -626,39 +626,50 @@ export function detectIdentityFields(root: Document | ShadowRoot = document): De
     inputs.find((i) =>
       /(family-name|last.?name|lname|surname|apellido)/.test(getFieldHints(i)),
     ) ?? null;
-  const fullNameInput =
-    inputs.find((i) => {
-      if (i === firstNameInput || i === lastNameInput) return false;
-      const ac = (i.autocomplete || "").toLowerCase();
-      const h = getFieldHints(i);
-      return ac === "name" || /(full.?name|nombre.?completo)/.test(h);
-    }) ?? null;
-  const emailInput =
-    inputs.find((i) => i.type === "email" || /\b(email|e-mail|correo)\b/.test(getFieldHints(i))) ??
-    null;
-  const phoneInput =
-    inputs.find((i) => i.type === "tel" || /(phone|telefono|teléfono|mobile|movil|móvil)/.test(getFieldHints(i))) ??
-    null;
-  const companyInput =
-    inputs.find((i) => /(organization|company|empresa|compañia|compañía)/.test(getFieldHints(i))) ??
-    null;
   const addressInput =
     inputs.find((i) =>
       /(street-address|address-line1|address1|direccion|dirección|domicilio|calle)/.test(getFieldHints(i)),
     ) ?? null;
-  const cityInput =
-    inputs.find((i) => /(address-level2|\bcity\b|ciudad|localidad|poblacion|población)/.test(getFieldHints(i))) ??
-    null;
-  const postalCodeInput =
-    inputs.find((i) => /(postal-code|postal|zip|codigo.?postal|código.?postal|\bcp\b)/.test(getFieldHints(i))) ??
-    null;
+
+  // Priorizar el mismo <form> que los campos propios de identidad para no colisionar con un formulario de login
+  const identityForm = firstNameInput?.form ?? lastNameInput?.form ?? addressInput?.form ?? null;
+  const scopedInputs = identityForm ? inputs.filter((i) => i.form === identityForm) : inputs;
+  const scopedSelects = identityForm ? selects.filter((s) => s.form === identityForm) : selects;
+  const pickInput = (pred: (i: HTMLInputElement) => boolean) =>
+    scopedInputs.find(pred) ?? inputs.find(pred) ?? null;
+
+  const fullNameInput = pickInput((i) => {
+    if (i === firstNameInput || i === lastNameInput) return false;
+    const ac = (i.autocomplete || "").toLowerCase();
+    const h = getFieldHints(i);
+    return ac === "name" || /(full.?name|nombre.?completo)/.test(h);
+  });
+  const emailInput = pickInput(
+    (i) => i.type === "email" || /\b(email|e-mail|correo)\b/.test(getFieldHints(i)),
+  );
+  const phoneInput = pickInput(
+    (i) => i.type === "tel" || /(phone|telefono|teléfono|mobile|movil|móvil)/.test(getFieldHints(i)),
+  );
+  const companyInput = pickInput((i) =>
+    /(organization|company|empresa|compañia|compañía)/.test(getFieldHints(i)),
+  );
+  const cityInput = pickInput((i) =>
+    /(address-level2|\bcity\b|ciudad|localidad|poblacion|población)/.test(getFieldHints(i)),
+  );
+  const postalCodeInput = pickInput((i) =>
+    /(postal-code|postal|zip|codigo.?postal|código.?postal|\bcp\b)/.test(getFieldHints(i)),
+  );
+  const countryPool: Array<HTMLInputElement | HTMLSelectElement> = [
+    ...scopedInputs,
+    ...scopedSelects,
+    ...inputs,
+    ...selects,
+  ];
   const countryInput =
-    ([...inputs, ...selects] as Array<HTMLInputElement | HTMLSelectElement>).find((el) =>
-      /(country|pais|país)/.test(getFieldHints(el)),
-    ) ?? null;
-  const taxIdInput =
-    inputs.find((i) => /(\bnif\b|\bcif\b|\bdni\b|\bvat\b|tax.?id|identificacion.?fiscal)/.test(getFieldHints(i))) ??
-    null;
+    countryPool.find((el) => /(country|pais|país)/.test(getFieldHints(el))) ?? null;
+  const taxIdInput = pickInput((i) =>
+    /(\bnif\b|\bcif\b|\bdni\b|\bvat\b|tax.?id|identificacion.?fiscal)/.test(getFieldHints(i)),
+  );
 
   return {
     firstNameInput,
@@ -749,7 +760,10 @@ export function fillTotpCode(
   const clean = code.replace(/\s+/g, "").trim();
   if (!clean) return false;
 
-  const fields = detectLoginFields(root, preferredAnchor);
+  let fields = detectLoginFields(root, preferredAnchor);
+  if (fields.totpMultiInputs.length < 4 && !fields.totpInput && preferredAnchor) {
+    fields = detectLoginFields(root);
+  }
   if (fields.totpMultiInputs.length >= 4) {
     const digits = clean.split("");
     fields.totpMultiInputs.forEach((box, idx) => {
