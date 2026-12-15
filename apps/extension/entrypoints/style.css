@@ -3,3 +3,66 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --klaveo-gold: #ffd400;
+  --klaveo-gold-ink: #f5c84c;
+  --klaveo-gold-muted: color-mix(in oklab, #ffd400 14%, transparent);
+  --klaveo-gold-border: color-mix(in oklab, #ffd400 36%, transparent);
+  --klaveo-digit-ink: #f6c957;
+  --klaveo-symbol-ink: #7ccba2;
+  --klaveo-card-bg: #11221a;
+  --klaveo-card-edge: #2b4e3e;
+}
+
+:root[data-theme="light"] {
+  --klaveo-gold-ink: #8c6200;
+  --klaveo-gold-muted: color-mix(in oklab, #d4a300 14%, transparent);
+  --klaveo-gold-border: color-mix(in oklab, #b38600 40%, transparent);
+  --klaveo-digit-ink: #8a5b00;
+  --klaveo-symbol-ink: #176c48;
+  --klaveo-card-bg: #15271f;
+  --klaveo-card-edge: #2e8b62;
+}
+
+/* Superficie de tarjeta hardware Klaveo (plana y tactil, sin gradientes genericos) */
+.klaveo-vault-card {
+  background-color: var(--klaveo-card-bg);
+  border: 1px solid var(--klaveo-card-edge);
+  color: #e4eee8;
+}
+
+/* Sintaxis legible para secretos: letras, digitos (oro) y simbolos (esmeralda) */
+.klaveo-pw-digit {
+  color: var(--klaveo-digit-ink);
+  font-weight: 600;
+}
+
+.klaveo-pw-symbol {
+  color: var(--klaveo-symbol-ink);
+  font-weight: 600;
+}
+
+/* Scrollbar delgado y preciso */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--primary);
+}
+
+/* Soporte explicito para Windows High Contrast / Forced Colors */
+@media (forced-colors: active) {
+  .klaveo-vault-card,
+  .klaveo-gold-accent {
+    border: 1px solid CanvasText;
+  }
+}
