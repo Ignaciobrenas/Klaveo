@@ -396,6 +396,17 @@ function KlaveoWebAppInner() {
     return [...base, ...itemActions];
   }, [ciphers, handleLock, t]);
 
+  const activeCipherCount = useMemo(
+    () => ciphers.filter((c) => !c.deletedAt).length,
+    [ciphers],
+  );
+  const totpAccountCount = useMemo(
+    () =>
+      authAccounts.length +
+      ciphers.filter((c) => !c.deletedAt && Boolean(c.data.login?.totpSecret)).length,
+    [authAccounts, ciphers],
+  );
+
   if (sendRoute) {
     return (
       <SendViewer
@@ -437,17 +448,6 @@ function KlaveoWebAppInner() {
       />
     );
   }
-
-  const activeCipherCount = useMemo(
-    () => ciphers.filter((c) => !c.deletedAt).length,
-    [ciphers],
-  );
-  const totpAccountCount = useMemo(
-    () =>
-      authAccounts.length +
-      ciphers.filter((c) => !c.deletedAt && Boolean(c.data.login?.totpSecret)).length,
-    [authAccounts, ciphers],
-  );
 
   const navGroups: Array<{
     title: string;
