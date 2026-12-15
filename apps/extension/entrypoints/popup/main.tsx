@@ -1,23 +1,31 @@
-// Popup de la extension (360 x 520) sin datos mockeados: autenticacion real, sync con API, autenticador 2FA y captura QR
+// Popup de la extension (360 x 520) sin mocks: alta rapida, sync en vivo, autenticador 2FA, captura QR e iconos animados
 import React, { useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import {
   Copy,
   ExternalLink,
-  KeyRound,
-  Lock,
   LogOut,
-  QrCode,
+  Plus,
   RefreshCw,
   Search,
   SendHorizontal,
-  Settings,
-  ShieldCheck,
+  X,
 } from "lucide-react";
-import { generatePassword, generateTotpWithNext } from "@klaveo/crypto";
+import {
+  evaluatePasswordStrength,
+  generatePassphrase,
+  generatePassword,
+  generateTotpWithNext,
+} from "@klaveo/crypto";
 import { translate } from "@klaveo/shared";
 import {
+  AnimatedLockIcon,
   AnimatedPage,
+  AnimatedQrCodeIcon,
+  AnimatedRefreshIcon,
+  AnimatedSettingsIcon,
+  AnimatedShieldCheckIcon,
+  AnimatedShieldIcon,
   Banner,
   Button,
   Input,
@@ -70,15 +78,46 @@ function PopupApp() {
 
   const [tab, setTab] = useState<PopupTab>("vault");
   const [query, setQuery] = useState("");
+  const [activeUrl, setActiveUrl] = useState("");
   const [matches, setMatches] = useState<ExtensionCipherEntry[]>([]);
   const [allItems, setAllItems] = useState<ExtensionCipherEntry[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [capturingQr, setCapturingQr] = useState(false);
   const [syncing, setSyncing] = useState(false);
+
+  // Formulario compacto de alta rapida (acceso + 2FA opcional)
+  const [addingQuick, setAddingQuick] = useState(false);
+  const [quickName, setQuickName] = useState("");
+  const [quickUser, setQuickUser] = useState("");
+  const [quickPass, setQuickPass] = useState("");
+  const [quickUrl, setQuickUrl] = useState("");
+  const [quickTotp, setQuickTotp] = useState("");
+
+  const [genMode, setGenMode] = useState<"password" | "passphrase">("password");
+  const [genLength, setGenLength] = useState(20);
+  const [genWords, setGenWords] = useState(5);
   const [generatedPw, setGeneratedPw] = useState(() =>
     generatePassword({ length: 20, uppercase: true, lowercase: true, digits: true, symbols: true }),
   );
   const [totpMap, setTotpMap] = useState<Record<string, TotpState>>({});
+
+  const regenerateSecret = (
+    mode: "password" | "passphrase" = genMode,
+    len: number = genLength,
+    words: number = genWords,
+  ) => {
+    setGeneratedPw(
+      mode === "passphrase"
+        ? generatePassphrase({ words, separator: "-", capitalize: true, includeNumber: true })
+        : generatePassword({
+            length: len,
+            uppercase: true,
+            lowercase: true,
+            digits: true,
+            symbols: true,
+          }),
+    );
+  };
 
   const loadVaultState = async () => {
     const status = (await browser.runtime.sendMessage({
@@ -95,9 +134,11 @@ function PopupApp() {
       setAuthView(status.hasAccount ? "unlock" : "login");
     } else {
       const [activeTab] = await browser.tabs.query({ active: true, currentWindow: true });
+      const url = activeTab?.url ?? "";
+      setActiveUrl(url);
       const res = (await browser.runtime.sendMessage({
         type: "GET_MATCHES_FOR_URL",
-        url: activeTab?.url ?? "",
+        url,
       } satisfies ExtensionMessage)) as {
         matches: ExtensionCipherEntry[];
         all: ExtensionCipherEntry[];
@@ -140,6 +181,43 @@ function PopupApp() {
   const notify = (msg: string) => {
     setFeedback(msg);
     window.setTimeout(() => setFeedback(null), 2800);
+  };
+
+  const openQuickAdd = () => {
+    let defaultHost = "";
+    try {
+      if (activeUrl.startsWith("http")) {
+        defaultHost = new URL(activeUrl).hostname.replace(/^www\./, "");
+      }
+    } catch {
+      defaultHost = "";
+    }
+    setQuickName(defaultHost);
+    setQuickUrl(activeUrl.startsWith("http") ? activeUrl : "");
+    setQuickUser(email);
+    setQuickPass(
+      generatePassword({ length: 20, uppercase: true, lowercase: true, digits: true, symbols: true }),
+    );
+    setQuickTotp("");
+    setAddingQuick(true);
+  };
+
+  const handleQuickCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickName.trim()) return;
+    const res = (await browser.runtime.sendMessage({
+      type: "CREATE_ENTRY",
+      name: quickName.trim(),
+      username: quickUser.trim(),
+      password: quickPass,
+      url: quickUrl.trim() || undefined,
+      totpSecret: quickTotp.trim() || undefined,
+    } satisfies ExtensionMessage)) as { ok: boolean };
+    if (res.ok) {
+      setAddingQuick(false);
+      await loadVaultState();
+      notify(t("vault.savedToast"));
+    }
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -426,6 +504,15 @@ function PopupApp() {
             className="h-8 w-full rounded-control border border-border bg-bg pl-8 pr-2 text-[13px] text-text placeholder:text-muted"
           />
         </div>
+        <button
+          type="button"
+          onClick={openQuickAdd}
+          aria-label={t("vault.newItem")}
+          title={t("vault.newItem")}
+          className="flex h-8 w-8 items-center justify-center rounded-control border border-accent/50 bg-accent/15 text-accent hover:bg-accent hover:text-white transition-colors cursor-pointer"
+        >
+          <Plus className="h-4 w-4" strokeWidth={1.75} />
+        </button>
         {connected && (
           <button
             type="button"
@@ -448,7 +535,7 @@ function PopupApp() {
           title={t("vault.lock")}
           className="flex h-8 w-8 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text transition-colors cursor-pointer"
         >
-          <Lock className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <AnimatedLockIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
         </button>
       </header>
 
@@ -459,263 +546,400 @@ function PopupApp() {
       )}
 
       <main className="flex-1 overflow-y-auto p-3">
-        {tab === "vault" && (
-          <AnimatedPage key="tab-vault" className="flex flex-col gap-3">
-            <div>
-              <div className="mb-1.5 text-[12px] font-medium text-muted">{t("ext.forThisSite")}</div>
-              {matches.length === 0 ? (
-                <div className="rounded-card border border-border bg-surface px-3 py-2.5 text-[12px] text-muted">
-                  {t("ext.noSiteMatches")}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {matches.map((m) => (
-                    <div
-                      key={m.id}
-                      className="flex items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 shadow-sm hover:border-border-strong transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[13px] font-medium text-text">
-                          {m.data.name}
-                        </div>
-                        <div className="truncate text-caption">{m.data.login?.username}</div>
-                      </div>
-                      <Button size="compact" onClick={() => void handleFill(m.id)}>
-                        {t("ext.fill")}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-muted">
-                <span>{t("ext.allItems")}</span>
-                <a
-                  href="http://localhost:5173"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-accent hover:underline"
-                >
-                  <span>Web</span>
-                  <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
-                </a>
-              </div>
-              {filteredAll.length === 0 ? (
-                <div className="rounded-card border border-border bg-surface px-3 py-5 text-center text-[12px] text-muted">
-                  <p>{t("vault.emptyTitle")}</p>
-                  <p className="mt-1 text-[11px]">{t("vault.emptyFolder")}</p>
-                </div>
-              ) : (
-                <div className="divide-y divide-border rounded-card border border-border bg-surface overflow-hidden">
-                  {filteredAll.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] hover:bg-raised/60 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-text">{item.data.name}</div>
-                        <div className="truncate text-caption">{item.data.login?.username}</div>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          aria-label={t("vault.copyPassword")}
-                          onClick={() => {
-                            void navigator.clipboard.writeText(item.data.login?.password ?? "");
-                            notify(
-                              t("vault.copiedClipboard", {
-                                label: t("vault.password"),
-                                seconds: 30,
-                              }),
-                            );
-                          }}
-                          className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
-                        >
-                          <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        </button>
-                        <Button
-                          size="compact"
-                          variant="secondary"
-                          onClick={() => void handleFill(item.id)}
-                        >
-                          {t("ext.fill")}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-1">
+        {addingQuick ? (
+          <AnimatedPage key="quick-add" className="rounded-panel border border-border bg-surface p-3.5 shadow-panel">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[14px] font-semibold text-text">{t("vault.newItem")}</span>
               <button
                 type="button"
-                onClick={() => void handleSignOut()}
-                className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-danger cursor-pointer"
+                onClick={() => setAddingQuick(false)}
+                aria-label={t("common.cancel")}
+                className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
               >
-                <LogOut className="h-3 w-3" strokeWidth={1.5} />
-                {t("auth.signOut")}
+                <X className="h-4 w-4" strokeWidth={1.5} />
               </button>
             </div>
-          </AnimatedPage>
-        )}
-
-        {tab === "generator" && (
-          <AnimatedPage key="tab-generator" className="flex flex-col gap-3">
-            <div className="rounded-card border border-border bg-surface p-3.5 text-secret break-all text-[15px] text-accent shadow-sm">
-              {generatedPw}
-            </div>
-            <div className="flex gap-2">
-              <Button
-                className="flex-1"
-                size="compact"
-                onClick={() => {
-                  void navigator.clipboard.writeText(generatedPw);
-                  notify(
-                    t("vault.copiedClipboard", { label: t("vault.password"), seconds: 30 }),
-                  );
-                }}
-              >
-                <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                {t("common.copy")}
-              </Button>
-              <Button
-                size="compact"
-                variant="secondary"
-                onClick={() =>
-                  setGeneratedPw(
-                    generatePassword({
-                      length: 20,
-                      uppercase: true,
-                      lowercase: true,
-                      digits: true,
-                      symbols: true,
-                    }),
-                  )
-                }
-              >
-                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
-                {t("gen.new")}
-              </Button>
-            </div>
-          </AnimatedPage>
-        )}
-
-        {tab === "totp" && (
-          <AnimatedPage key="tab-totp" className="flex flex-col gap-2.5">
-            <Button
-              size="compact"
-              variant="secondary"
-              loading={capturingQr}
-              onClick={() => void handleCapturePageQr()}
-              className="w-full"
-            >
-              <QrCode className="h-3.5 w-3.5" strokeWidth={1.5} />
-              {t("auth2fa.capturePageQr")}
-            </Button>
-
-            {totpItems.length === 0 ? (
-              <div className="rounded-card border border-border bg-surface px-3 py-5 text-center text-[12px] text-muted">
-                <p>{t("auth2fa.emptyTitle")}</p>
-                <p className="mt-1 text-[11px]">{t("auth2fa.emptyDesc")}</p>
+            <form onSubmit={handleQuickCreate} className="flex flex-col gap-2.5">
+              <Input
+                compact
+                label={t("vault.name")}
+                value={quickName}
+                onChange={(e) => setQuickName(e.target.value)}
+                required
+              />
+              <Input
+                compact
+                label={t("vault.username")}
+                value={quickUser}
+                onChange={(e) => setQuickUser(e.target.value)}
+              />
+              <PasswordField
+                label={t("vault.password")}
+                value={quickPass}
+                onChange={(e) => setQuickPass(e.target.value)}
+              />
+              <Input
+                compact
+                label={t("vault.website")}
+                value={quickUrl}
+                onChange={(e) => setQuickUrl(e.target.value)}
+                placeholder="https://..."
+              />
+              <Input
+                compact
+                label="2FA TOTP (Base32 / otpauth://)"
+                value={quickTotp}
+                onChange={(e) => setQuickTotp(e.target.value)}
+                placeholder="JBSWY3DPEHPK3PXP"
+              />
+              <div className="mt-1 flex justify-end gap-2">
+                <Button size="compact" variant="secondary" onClick={() => setAddingQuick(false)}>
+                  {t("common.cancel")}
+                </Button>
+                <Button size="compact" type="submit">
+                  {t("common.save")}
+                </Button>
               </div>
-            ) : (
-              totpItems.map((item) => {
-                const state = totpMap[item.id];
-                const formatted = state
-                  ? `${state.code.slice(0, 3)} ${state.code.slice(3)}`
-                  : "--- ---";
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2.5 rounded-card border border-border bg-surface px-3 py-2.5 shadow-sm hover:border-border-strong transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <TotpRing
-                        remainingSeconds={state?.remaining ?? 30}
-                        period={state?.period ?? 30}
-                        size={36}
-                      />
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] font-medium text-text">
-                          {item.data.name}
-                        </div>
-                        <div className="text-[16px] font-semibold tracking-widest text-accent text-secret">
-                          {formatted}
-                        </div>
-                        {state && (
-                          <div className="text-[10px] text-muted text-secret">
-                            {t("auth2fa.nextCode", {
-                              code: `${state.nextCode.slice(0, 3)} ${state.nextCode.slice(3)}`,
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={t("common.copy")}
-                        title={t("common.copy")}
-                        onClick={() => {
-                          if (state) {
-                            void navigator.clipboard.writeText(state.code);
-                            notify(t("vault.copiedClipboard", { label: "2FA", seconds: 30 }));
-                          }
-                        }}
-                        className="flex h-7 w-7 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text cursor-pointer"
-                      >
-                        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      </button>
-                      <Button
-                        size="compact"
-                        onClick={() => void handleFillTotp(item.id)}
-                        title={t("auth2fa.fillCode")}
-                      >
-                        <SendHorizontal className="h-3 w-3" strokeWidth={1.5} />
-                        2FA
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })
-            )}
+            </form>
           </AnimatedPage>
+        ) : (
+          <>
+            {tab === "vault" && (
+              <AnimatedPage key="tab-vault" className="flex flex-col gap-3">
+                <div>
+                  <div className="mb-1.5 text-[12px] font-medium text-muted">
+                    {t("ext.forThisSite")}
+                  </div>
+                  {matches.length === 0 ? (
+                    <div className="rounded-card border border-border bg-surface px-3 py-2.5 text-[12px] text-muted">
+                      {t("ext.noSiteMatches")}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {matches.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 rounded-card border border-border bg-surface px-3 py-2 shadow-sm hover:border-border-strong transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-medium text-text">
+                              {m.data.name}
+                            </div>
+                            <div className="truncate text-caption">{m.data.login?.username}</div>
+                          </div>
+                          <Button size="compact" onClick={() => void handleFill(m.id)}>
+                            {t("ext.fill")}
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-muted">
+                    <span>{t("ext.allItems")}</span>
+                    <a
+                      href="http://localhost:5173"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-accent hover:underline"
+                    >
+                      <span>Web</span>
+                      <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                    </a>
+                  </div>
+                  {filteredAll.length === 0 ? (
+                    <div className="rounded-card border border-border bg-surface px-3 py-5 text-center text-[12px] text-muted">
+                      <p>{t("vault.emptyTitle")}</p>
+                      <p className="mt-1 text-[11px]">{t("vault.emptyFolder")}</p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-border rounded-card border border-border bg-surface overflow-hidden">
+                      {filteredAll.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2 text-[13px] hover:bg-raised/60 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-text">{item.data.name}</div>
+                            <div className="truncate text-caption">{item.data.login?.username}</div>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label={t("vault.copyPassword")}
+                              onClick={() => {
+                                void navigator.clipboard.writeText(item.data.login?.password ?? "");
+                                notify(
+                                  t("vault.copiedClipboard", {
+                                    label: t("vault.password"),
+                                    seconds: 30,
+                                  }),
+                                );
+                              }}
+                              className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+                            >
+                              <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                            <Button
+                              size="compact"
+                              variant="secondary"
+                              onClick={() => void handleFill(item.id)}
+                            >
+                              {t("ext.fill")}
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-danger cursor-pointer"
+                  >
+                    <LogOut className="h-3 w-3" strokeWidth={1.5} />
+                    {t("auth.signOut")}
+                  </button>
+                </div>
+              </AnimatedPage>
+            )}
+
+            {tab === "generator" && (
+              <AnimatedPage key="tab-generator" className="flex flex-col gap-3">
+                <div className="grid grid-cols-2 gap-1.5 rounded-control border border-border bg-surface p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGenMode("password");
+                      regenerateSecret("password", genLength, genWords);
+                    }}
+                    className={`h-7 rounded-control text-[12px] font-medium transition-colors cursor-pointer ${
+                      genMode === "password"
+                        ? "bg-raised text-accent"
+                        : "text-muted hover:text-text"
+                    }`}
+                  >
+                    {t("gen.modePassword")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGenMode("passphrase");
+                      regenerateSecret("passphrase", genLength, genWords);
+                    }}
+                    className={`h-7 rounded-control text-[12px] font-medium transition-colors cursor-pointer ${
+                      genMode === "passphrase"
+                        ? "bg-raised text-accent"
+                        : "text-muted hover:text-text"
+                    }`}
+                  >
+                    {t("gen.modePassphrase")}
+                  </button>
+                </div>
+
+                <div className="rounded-card border border-border bg-surface p-3.5 text-secret break-all text-[15px] text-accent shadow-sm">
+                  {generatedPw}
+                </div>
+
+                <div className="rounded-card border border-border bg-surface px-3 py-2.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <span className="text-muted">
+                      {genMode === "password" ? t("gen.length") : t("gen.words")}
+                    </span>
+                    <span className="font-semibold text-text text-secret">
+                      {genMode === "password" ? genLength : genWords}
+                    </span>
+                  </div>
+                  {genMode === "password" ? (
+                    <input
+                      type="range"
+                      min={12}
+                      max={48}
+                      value={genLength}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setGenLength(v);
+                        regenerateSecret("password", v, genWords);
+                      }}
+                      className="w-full accent-[#2E8B62]"
+                    />
+                  ) : (
+                    <input
+                      type="range"
+                      min={3}
+                      max={8}
+                      value={genWords}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setGenWords(v);
+                        regenerateSecret("passphrase", genLength, v);
+                      }}
+                      className="w-full accent-[#2E8B62]"
+                    />
+                  )}
+                  <div className="flex items-center justify-between text-[11px] text-muted">
+                    <span>{t("gen.estimatedStrength")}</span>
+                    <span className="font-medium text-accent">
+                      {evaluatePasswordStrength(generatedPw).score}/4
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <Button
+                    className="flex-1"
+                    size="compact"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(generatedPw);
+                      notify(
+                        t("vault.copiedClipboard", { label: t("vault.password"), seconds: 30 }),
+                      );
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    {t("common.copy")}
+                  </Button>
+                  <Button
+                    size="compact"
+                    variant="secondary"
+                    onClick={() => regenerateSecret()}
+                  >
+                    <AnimatedRefreshIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    {t("gen.new")}
+                  </Button>
+                </div>
+              </AnimatedPage>
+            )}
+
+            {tab === "totp" && (
+              <AnimatedPage key="tab-totp" className="flex flex-col gap-2.5">
+                <Button
+                  size="compact"
+                  variant="secondary"
+                  loading={capturingQr}
+                  onClick={() => void handleCapturePageQr()}
+                  className="w-full"
+                >
+                  <AnimatedQrCodeIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  {t("auth2fa.capturePageQr")}
+                </Button>
+
+                {totpItems.length === 0 ? (
+                  <div className="rounded-card border border-border bg-surface px-3 py-5 text-center text-[12px] text-muted">
+                    <p>{t("auth2fa.emptyTitle")}</p>
+                    <p className="mt-1 text-[11px]">{t("auth2fa.emptyDesc")}</p>
+                  </div>
+                ) : (
+                  totpItems.map((item) => {
+                    const state = totpMap[item.id];
+                    const formatted = state
+                      ? `${state.code.slice(0, 3)} ${state.code.slice(3)}`
+                      : "--- ---";
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2.5 rounded-card border border-border bg-surface px-3 py-2.5 shadow-sm hover:border-border-strong transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <TotpRing
+                            remainingSeconds={state?.remaining ?? 30}
+                            period={state?.period ?? 30}
+                            size={36}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[12px] font-medium text-text">
+                              {item.data.name}
+                            </div>
+                            <div className="text-[16px] font-semibold tracking-widest text-accent text-secret">
+                              {formatted}
+                            </div>
+                            {state && (
+                              <div className="text-[10px] text-muted text-secret">
+                                {t("auth2fa.nextCode", {
+                                  code: `${state.nextCode.slice(0, 3)} ${state.nextCode.slice(3)}`,
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={t("common.copy")}
+                            title={t("common.copy")}
+                            onClick={() => {
+                              if (state) {
+                                void navigator.clipboard.writeText(state.code);
+                                notify(t("vault.copiedClipboard", { label: "2FA", seconds: 30 }));
+                              }
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-text cursor-pointer"
+                          >
+                            <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          </button>
+                          <Button
+                            size="compact"
+                            onClick={() => void handleFillTotp(item.id)}
+                            title={t("auth2fa.fillCode")}
+                          >
+                            <SendHorizontal className="h-3 w-3" strokeWidth={1.5} />
+                            2FA
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </AnimatedPage>
+            )}
+          </>
         )}
       </main>
 
       <footer className="grid grid-cols-4 border-t border-border bg-surface text-[12px]">
         <button
           type="button"
-          onClick={() => setTab("vault")}
+          onClick={() => {
+            setAddingQuick(false);
+            setTab("vault");
+          }}
           className={`flex h-10 items-center justify-center gap-1 cursor-pointer transition-colors ${
             tab === "vault" ? "text-accent font-medium" : "text-muted hover:text-text"
           }`}
         >
-          <KeyRound className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <AnimatedShieldIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
           {t("nav.vault")}
         </button>
         <button
           type="button"
-          onClick={() => setTab("generator")}
+          onClick={() => {
+            setAddingQuick(false);
+            setTab("generator");
+          }}
           className={`flex h-10 items-center justify-center gap-1 cursor-pointer transition-colors ${
             tab === "generator" ? "text-accent font-medium" : "text-muted hover:text-text"
           }`}
         >
-          <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <AnimatedRefreshIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
           {t("nav.generator")}
         </button>
         <button
           type="button"
-          onClick={() => setTab("totp")}
+          onClick={() => {
+            setAddingQuick(false);
+            setTab("totp");
+          }}
           className={`flex h-10 items-center justify-center gap-1 cursor-pointer transition-colors ${
             tab === "totp" ? "text-accent font-medium" : "text-muted hover:text-text"
           }`}
         >
-          <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <AnimatedShieldCheckIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
           2FA
         </button>
         <button
@@ -724,7 +948,7 @@ function PopupApp() {
           aria-label={t("ext.options")}
           className="flex h-10 items-center justify-center gap-1 text-muted hover:text-text cursor-pointer transition-colors"
         >
-          <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <AnimatedSettingsIcon className="h-3.5 w-3.5" strokeWidth={1.5} />
           {t("nav.settings")}
         </button>
       </footer>

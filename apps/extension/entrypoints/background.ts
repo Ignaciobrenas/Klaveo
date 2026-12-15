@@ -25,6 +25,7 @@ import {
   type CaptureQrResponse,
   type ExtensionCipherEntry,
   type ExtensionMessage,
+  type InlineMatchSummary,
   LOCAL_STORAGE_KEYS,
   SESSION_STORAGE_KEYS,
 } from "../lib/messages";
@@ -82,6 +83,41 @@ async function lockVaultNow(): Promise<void> {
     [SESSION_STORAGE_KEYS.CONNECTED]: false,
   });
   await browser.action.setBadgeText({ text: "" });
+}
+
+/**
+ * Actualiza el contador verde de coincidencias en el icono de la barra para la pestana activa.
+ */
+async function updateBadgeForTab(tabId: number, url?: string): Promise<void> {
+  if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+    await browser.action.setBadgeText({ text: "", tabId }).catch(() => undefined);
+    return;
+  }
+  const sess = await browser.storage.session.get([
+    SESSION_STORAGE_KEYS.UNLOCKED,
+    SESSION_STORAGE_KEYS.ITEMS,
+  ]);
+  if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+    await browser.action.setBadgeText({ text: "", tabId }).catch(() => undefined);
+    return;
+  }
+  const settings = await getSettings();
+  const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+  const count = items.filter((it) =>
+    it.data.login?.uris.some((u) => matchUri(u.uri, url, u.match ?? settings.defaultUriMatch)),
+  ).length;
+
+  await browser.action.setBadgeBackgroundColor({ color: "#2E8B62", tabId }).catch(() => undefined);
+  await browser.action
+    .setBadgeText({ text: count > 0 ? String(count) : "", tabId })
+    .catch(() => undefined);
+}
+
+async function refreshActiveTabBadge(): Promise<void> {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id) {
+    await updateBadgeForTab(tab.id, tab.url);
+  }
 }
 
 /**
@@ -366,6 +402,22 @@ export default defineBackground(() => {
     }
   });
 
+  // Actualizar el contador del icono al cambiar de pestana o navegar
+  browser.tabs.onActivated.addListener(async ({ tabId }) => {
+    try {
+      const tab = await browser.tabs.get(tabId);
+      await updateBadgeForTab(tabId, tab.url);
+    } catch {
+      // Pestana cerrada antes de consultar
+    }
+  });
+
+  browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+    if (changeInfo.url || changeInfo.status === "complete") {
+      await updateBadgeForTab(tabId, tab.url);
+    }
+  });
+
   browser.idle.onStateChanged.addListener(async (state) => {
     if (state === "locked") {
       const settings = await getSettings();
@@ -557,6 +609,7 @@ export default defineBackground(() => {
             [SESSION_STORAGE_KEYS.CONNECTED]: connected,
           });
           await scheduleAutoLock();
+          await refreshActiveTabBadge();
 
           sendResponse({
             ok: true,
@@ -639,6 +692,7 @@ export default defineBackground(() => {
               [SESSION_STORAGE_KEYS.CONNECTED]: true,
             });
             await scheduleAutoLock();
+            await refreshActiveTabBadge();
 
             sendResponse({
               ok: true,
@@ -710,6 +764,7 @@ export default defineBackground(() => {
             [SESSION_STORAGE_KEYS.CONNECTED]: false,
           });
           await scheduleAutoLock();
+          await refreshActiveTabBadge();
 
           sendResponse({
             ok: true,
@@ -770,6 +825,80 @@ export default defineBackground(() => {
           LOCAL_STORAGE_KEYS.USER_EMAIL,
         ]);
         sendResponse({ ok: true });
+        return;
+      }
+
+      if (message.type === "CREATE_ENTRY") {
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        let cleanTotp: string | undefined;
+        if (message.totpSecret?.trim()) {
+          try {
+            const parsed = parseAnyOtpAuthInput(message.totpSecret.trim());
+            cleanTotp = parsed[0]?.secret || message.totpSecret.replace(/\s+/g, "").toUpperCase();
+          } catch {
+            cleanTotp = message.totpSecret.replace(/\s+/g, "").toUpperCase();
+          }
+        }
+        const cleanUrl = message.url?.trim();
+        const entry: ExtensionCipherEntry = {
+          id: crypto.randomUUID(),
+          type: "login",
+          favorite: false,
+          data: {
+            name: message.name.trim(),
+            notes: "",
+            customFields: [],
+            login: {
+              username: message.username.trim(),
+              password: message.password,
+              totpSecret: cleanTotp,
+              uris: cleanUrl ? [{ uri: cleanUrl, match: "domain" }] : [],
+            },
+          },
+        };
+        const updated = [entry, ...items];
+        await saveUpdatedItemsAndPush(updated, { entry, isNew: true });
+        await refreshActiveTabBadge();
+        sendResponse({ ok: true, id: entry.id });
+        return;
+      }
+
+      if (message.type === "GET_INLINE_MATCHES") {
+        const settings = await getSettings();
+        if (!settings.showInlineFieldMenu) {
+          sendResponse({ unlocked: false, enabled: false, matches: [] satisfies InlineMatchSummary[] });
+          return;
+        }
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ unlocked: false, enabled: true, matches: [] satisfies InlineMatchSummary[] });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        const matches: InlineMatchSummary[] = items
+          .filter((it) =>
+            it.data.login?.uris.some((u) =>
+              matchUri(u.uri, message.url, u.match ?? settings.defaultUriMatch),
+            ),
+          )
+          .map((it) => ({
+            id: it.id,
+            name: it.data.name,
+            username: it.data.login?.username ?? "",
+            hasTotp: Boolean(it.data.login?.totpSecret),
+          }));
+        sendResponse({ unlocked: true, enabled: true, matches });
         return;
       }
 
