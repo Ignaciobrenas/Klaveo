@@ -16,6 +16,8 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.2.5",
     "@fontsource/ibm-plex-sans": "^5.2.5",
+    "@klaveo/crypto": "workspace:*",
+    "@klaveo/sdk": "workspace:*",
     "@klaveo/shared": "workspace:*",
     "@klaveo/ui": "workspace:*",
     "framer-motion": "^12.6.2",
