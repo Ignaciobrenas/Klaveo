@@ -42,6 +42,7 @@ export type ExtensionMessage =
       url?: string;
       totpSecret?: string;
     }
+  | { type: "DELETE_ENTRY"; entryId: string }
   | { type: "GET_MATCHES_FOR_URL"; url: string }
   | { type: "GET_INLINE_MATCHES"; url: string }
   | { type: "GET_ALL_ITEMS" }
