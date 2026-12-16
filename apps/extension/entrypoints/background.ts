@@ -385,6 +385,11 @@ export default defineBackground(() => {
       contexts: ["editable"],
     });
     browser.contextMenus.create({
+      id: "klaveo-fill-2fa",
+      title: "Rellenar código 2FA con Klaveo",
+      contexts: ["editable"],
+    });
+    browser.contextMenus.create({
       id: "klaveo-generate",
       title: "Generar y copiar contraseña segura",
       contexts: ["editable", "page"],
@@ -427,6 +432,74 @@ export default defineBackground(() => {
     }
   });
 
+  // Comandos nativos de teclado MV3 (Ctrl+Shift+L autorrelleno, Ctrl+Shift+9 codigo 2FA)
+  browser.commands.onCommand.addListener(async (command) => {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id || !tab.url) return;
+
+    const sess = await browser.storage.session.get([
+      SESSION_STORAGE_KEYS.UNLOCKED,
+      SESSION_STORAGE_KEYS.ITEMS,
+    ]);
+    if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+      await browser.tabs
+        .sendMessage(tab.id, {
+          type: "SHOW_TOAST",
+          message: "Desbloquea Klaveo para usar los atajos de autorrelleno.",
+        } satisfies ExtensionMessage)
+        .catch(() => undefined);
+      return;
+    }
+
+    const settings = await getSettings();
+    const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+    const match = items.find((it) =>
+      it.data.login?.uris.some((u) => matchUri(u.uri, tab.url!, u.match ?? settings.defaultUriMatch)),
+    );
+    if (!match?.data.login) {
+      await browser.tabs
+        .sendMessage(tab.id, {
+          type: "SHOW_TOAST",
+          message: "No hay credenciales coincidentes para este sitio.",
+        } satisfies ExtensionMessage)
+        .catch(() => undefined);
+      return;
+    }
+
+    if (command === "klaveo-fill-2fa") {
+      if (!match.data.login.totpSecret) {
+        await browser.tabs
+          .sendMessage(tab.id, {
+            type: "SHOW_TOAST",
+            message: "Esta cuenta no tiene secreto 2FA configurado.",
+          } satisfies ExtensionMessage)
+          .catch(() => undefined);
+        return;
+      }
+      const { code } = await generateTotp({ secret: match.data.login.totpSecret });
+      await browser.tabs
+        .sendMessage(tab.id, { type: "FILL_TOTP_ONLY", code } satisfies ExtensionMessage)
+        .catch(() => undefined);
+      await scheduleAutoLock();
+      return;
+    }
+
+    if (command === "klaveo-autofill") {
+      const totp = match.data.login.totpSecret
+        ? (await generateTotp({ secret: match.data.login.totpSecret })).code
+        : undefined;
+      await browser.tabs
+        .sendMessage(tab.id, {
+          type: "FILL_CREDENTIALS",
+          username: match.data.login.username,
+          password: match.data.login.password,
+          totp,
+        } satisfies ExtensionMessage)
+        .catch(() => undefined);
+      await scheduleAutoLock();
+    }
+  });
+
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     if (!tab?.id || !tab.url) return;
 
@@ -465,7 +538,7 @@ export default defineBackground(() => {
       return;
     }
 
-    if (info.menuItemId === "klaveo-fill") {
+    if (info.menuItemId === "klaveo-fill" || info.menuItemId === "klaveo-fill-2fa") {
       const sess = await browser.storage.session.get([
         SESSION_STORAGE_KEYS.UNLOCKED,
         SESSION_STORAGE_KEYS.ITEMS,
@@ -485,6 +558,21 @@ export default defineBackground(() => {
         await browser.tabs.sendMessage(tab.id, {
           type: "SHOW_TOAST",
           message: "No hay credenciales guardadas para este sitio.",
+        } satisfies ExtensionMessage);
+        return;
+      }
+      if (info.menuItemId === "klaveo-fill-2fa") {
+        if (!match.data.login.totpSecret) {
+          await browser.tabs.sendMessage(tab.id, {
+            type: "SHOW_TOAST",
+            message: "Esta cuenta no tiene un código 2FA asociado.",
+          } satisfies ExtensionMessage);
+          return;
+        }
+        const { code } = await generateTotp({ secret: match.data.login.totpSecret });
+        await browser.tabs.sendMessage(tab.id, {
+          type: "FILL_TOTP_ONLY",
+          code,
         } satisfies ExtensionMessage);
         return;
       }
@@ -868,6 +956,41 @@ export default defineBackground(() => {
         await saveUpdatedItemsAndPush(updated, { entry, isNew: true });
         await refreshActiveTabBadge();
         sendResponse({ ok: true, id: entry.id });
+        return;
+      }
+
+      if (message.type === "DELETE_ENTRY") {
+        const sess = await browser.storage.session.get([
+          SESSION_STORAGE_KEYS.UNLOCKED,
+          SESSION_STORAGE_KEYS.ITEMS,
+          SESSION_STORAGE_KEYS.ACCESS_TOKEN,
+          SESSION_STORAGE_KEYS.REFRESH_TOKEN,
+          SESSION_STORAGE_KEYS.CONNECTED,
+        ]);
+        if (!sess[SESSION_STORAGE_KEYS.UNLOCKED]) {
+          sendResponse({ ok: false });
+          return;
+        }
+        const items = (sess[SESSION_STORAGE_KEYS.ITEMS] ?? []) as ExtensionCipherEntry[];
+        const updated = items.filter((i) => i.id !== message.entryId);
+        await saveUpdatedItemsAndPush(updated);
+
+        const accessToken = sess[SESSION_STORAGE_KEYS.ACCESS_TOKEN] as string | undefined;
+        if (accessToken && sess[SESSION_STORAGE_KEYS.CONNECTED]) {
+          try {
+            const settings = await getSettings();
+            const client = new KlaveoClient({ baseUrl: settings.serverUrl });
+            client.setTokens(
+              accessToken,
+              (sess[SESSION_STORAGE_KEYS.REFRESH_TOKEN] as string | undefined) ?? null,
+            );
+            await client.deleteCipher(message.entryId, false);
+          } catch {
+            // Ignorar fallo transitorio de red
+          }
+        }
+        await refreshActiveTabBadge();
+        sendResponse({ ok: true });
         return;
       }
 

@@ -25,6 +25,20 @@ export default defineConfig({
     permissions: ["storage", "alarms", "contextMenus", "idle", "tabs", "clipboardWrite"],
     host_permissions: ["http://localhost/*", "http://127.0.0.1/*"],
     optional_host_permissions: ["https://*/*", "http://*/*"],
+    commands: {
+      _execute_action: {
+        suggested_key: { default: "Ctrl+Shift+Y" },
+        description: "Abrir bóveda Klaveo",
+      },
+      "klaveo-autofill": {
+        suggested_key: { default: "Ctrl+Shift+L" },
+        description: "Rellenar credenciales en la pestaña activa",
+      },
+      "klaveo-fill-2fa": {
+        suggested_key: { default: "Ctrl+Shift+9" },
+        description: "Rellenar código 2FA TOTP en la pestaña activa",
+      },
+    },
     ...(browser === "firefox"
       ? {
           browser_specific_settings: {
