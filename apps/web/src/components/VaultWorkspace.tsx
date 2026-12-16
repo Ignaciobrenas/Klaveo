@@ -2,8 +2,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   Clock,
   Copy,
+  CopyPlus,
   CreditCard,
   ExternalLink,
   FileText,
@@ -54,12 +56,14 @@ export interface VaultWorkspaceProps {
   onTrashCipher: (id: string) => void;
   onRestoreCipher: (id: string) => void;
   onDeletePermanent: (id: string) => void;
+  onEmptyTrash?: () => void;
   onCreateFolder: (name: string) => void;
   onCopySecret: (label: string, value: string) => void;
   onOpenCommandPalette: () => void;
 }
 
 type FilterKey = "all" | "favorites" | "recent" | "trash" | `folder:${string}`;
+type SecurityChip = "all" | "2fa" | "weak" | "http";
 
 function CipherTypeIcon({ type }: { type: CipherType }) {
   if (type === "card") return <CreditCard className="h-4 w-4 text-accent" strokeWidth={1.5} />;
@@ -79,11 +83,14 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
   onTrashCipher,
   onRestoreCipher,
   onDeletePermanent,
+  onEmptyTrash,
   onCreateFolder,
   onCopySecret,
   onOpenCommandPalette,
 }) => {
   const [filter, setFilter] = useState<FilterKey>("all");
+  const [securityChip, setSecurityChip] = useState<SecurityChip>("all");
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [editingCipher, setEditingCipher] = useState<VaultCipher | null>(null);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
@@ -111,6 +118,18 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         return true;
       })
       .filter((c) => {
+        if (securityChip === "2fa") return Boolean(c.data.login?.totpSecret);
+        if (securityChip === "weak") {
+          return Boolean(
+            c.data.login?.password && evaluatePasswordStrength(c.data.login.password).score <= 2,
+          );
+        }
+        if (securityChip === "http") {
+          return Boolean(c.data.login?.uris.some((u) => isInsecureUrl(u.uri)));
+        }
+        return true;
+      })
+      .filter((c) => {
         if (!q) return true;
         return (
           c.data.name.toLowerCase().includes(q) ||
@@ -124,7 +143,9 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
         if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
         return a.data.name.localeCompare(b.data.name);
       });
-  }, [ciphers, filter, query]);
+  }, [ciphers, filter, securityChip, query]);
+
+  const trashedCount = useMemo(() => ciphers.filter((c) => Boolean(c.deletedAt)).length, [ciphers]);
 
   const activeCipher = ciphers.find((c) => c.id === selectedId) ?? filteredCiphers[0] ?? null;
 
@@ -256,28 +277,66 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
 
       {/* Columna 2: Buscador y lista de elementos */}
       <section className="flex flex-col border-b lg:border-b-0 lg:border-r border-border bg-bg overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-border p-3">
-          <div className="relative flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-              strokeWidth={1.5}
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("vault.searchPlaceholder")}
-              className="h-9 w-full rounded-control border border-border bg-surface pl-9 pr-3 text-[13px] text-text placeholder:text-muted focus:border-accent"
-            />
+        <div className="flex flex-col gap-2 border-b border-border p-3">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                strokeWidth={1.5}
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("vault.searchPlaceholder")}
+                className="h-9 w-full rounded-control border border-border bg-surface pl-9 pr-3 text-[13px] text-text placeholder:text-muted focus:border-accent"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="Ctrl+K"
+              className="hidden sm:inline-flex h-9 items-center rounded-control border border-border bg-surface px-2.5 text-[11px] text-muted hover:text-text text-secret cursor-pointer"
+            >
+              Ctrl+K
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onOpenCommandPalette}
-            title="Ctrl+K"
-            className="hidden sm:inline-flex h-9 items-center rounded-control border border-border bg-surface px-2.5 text-[11px] text-muted hover:text-text text-secret cursor-pointer"
-          >
-            Ctrl+K
-          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: "all", label: t("vault.all") },
+                  { id: "2fa", label: "2FA" },
+                  { id: "weak", label: t("health.badgeWeak") },
+                  { id: "http", label: "HTTP" },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setSecurityChip(chip.id)}
+                  className={`rounded-pill border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                    securityChip === chip.id
+                      ? "border-accent bg-accent/15 text-accent"
+                      : "border-border bg-surface text-muted hover:text-text"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+            {filter === "trash" && trashedCount > 0 && onEmptyTrash && (
+              <button
+                type="button"
+                onClick={onEmptyTrash}
+                className="inline-flex items-center gap-1 rounded-pill border border-danger/40 bg-danger/10 px-2.5 py-0.5 text-[11px] font-medium text-danger hover:bg-danger/20 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" strokeWidth={1.5} />
+                {locale === "en" ? `Empty (${trashedCount})` : `Vaciar (${trashedCount})`}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-1">
@@ -380,10 +439,23 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         onCopySecret(t("vault.password"), item.data.login!.password);
+                        setCopiedRowId(item.id);
+                        window.setTimeout(
+                          () => setCopiedRowId((prev) => (prev === item.id ? null : prev)),
+                          1500,
+                        );
                       }}
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100 flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-border bg-bg text-muted hover:text-accent transition-opacity cursor-pointer"
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-border bg-bg transition-all cursor-pointer ${
+                        copiedRowId === item.id
+                          ? "opacity-100 border-accent text-accent"
+                          : "opacity-0 group-hover:opacity-100 focus:opacity-100 text-muted hover:text-accent"
+                      }`}
                     >
-                      <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      {copiedRowId === item.id ? (
+                        <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      )}
                     </button>
                   )}
                 </div>
@@ -453,6 +525,21 @@ export const VaultWorkspace: React.FC<VaultWorkspaceProps> = ({
                   </>
                 ) : (
                   <>
+                    <Button
+                      size="compact"
+                      variant="secondary"
+                      onClick={() => {
+                        const clone = structuredClone(activeCipher);
+                        clone.id = crypto.randomUUID();
+                        clone.revision = 1;
+                        clone.updatedAt = new Date().toISOString();
+                        clone.data.name = `${clone.data.name} (${locale === "en" ? "copy" : "copia"})`;
+                        onSaveCipher(clone);
+                      }}
+                      title={locale === "en" ? "Duplicate item" : "Duplicar elemento"}
+                    >
+                      <CopyPlus className="h-4 w-4" strokeWidth={1.5} />
+                    </Button>
                     <Button
                       size="compact"
                       variant="secondary"
