@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1510"/>
+      <stop offset="50%" stop-color="#132920"/>
+      <stop offset="100%" stop-color="#0A1410"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="22%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#2E8B62" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#2E8B62" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="85%" cy="30%" r="35%">
+      <stop offset="0%" stop-color="#FFD400" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFD400" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFE633"/>
+      <stop offset="100%" stop-color="#FFD400"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD90F"/>
+      <stop offset="100%" stop-color="#F2C200"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E8BA00"/>
+      <stop offset="100%" stop-color="#D4A300"/>
+    </linearGradient>
+    <linearGradient id="dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#35463E"/>
+      <stop offset="100%" stop-color="#202D27"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="300" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="300" rx="20" fill="url(#glow1)"/>
+  <rect width="1200" height="300" rx="20" fill="url(#glow2)"/>
+  <rect x="1.5" y="1.5" width="1197" height="297" rx="19" stroke="#264236" stroke-width="2"/>
+
+  <!-- Emblema oficial Klaveo -->
+  <g transform="translate(86, 56)">
+    <rect x="0" y="0" width="188" height="188" rx="44" fill="#11231B" stroke="#2E8B62" stroke-width="4"/>
+    <g transform="translate(22, 16) scale(0.58)">
+      <polygon points="40,62 94,20 67,78" fill="url(#shade)"/>
+      <polygon points="40,62 67,78 67,162.5 40,210" fill="url(#mid)"/>
+      <polygon points="94,20 94,115 67,162.5 67,78" fill="url(#dark)"/>
+      <polygon points="40,210 70,190 94,250" fill="url(#shade)"/>
+      <polygon points="70,190 94,174 94,250" fill="url(#dark)"/>
+      <polygon points="40,210 148,20 148,76 112,162" fill="url(#bright)"/>
+      <polygon points="148,20 212,20 148,76" fill="url(#mid)"/>
+      <polygon points="212,20 142,136 148,76" fill="url(#shade)"/>
+      <polygon points="148,76 142,136 112,162" fill="url(#mid)"/>
+      <polygon points="94,174 112,162 170,204 154,250" fill="url(#dark)"/>
+      <polygon points="112,162 142,136 212,250 170,204" fill="url(#mid)"/>
+      <polygon points="170,204 212,250 154,250" fill="url(#shade)"/>
+    </g>
+  </g>
+
+  <!-- Titulo y subtitulo -->
+  <text x="314" y="132" fill="#E9F3ED" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="64" font-weight="700" letter-spacing="-1.5">Klaveo</text>
+  <text x="316" y="176" fill="#9BB5A6" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="400">Gestor de contraseñas zero-knowledge y autenticador 2FA auto-alojable</text>
+
+  <!-- Pildoras vectoriales de capacidades -->
+  <g transform="translate(316, 204)" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="168" height="32" rx="16" fill="#173025" stroke="#2E8B62" stroke-width="1.2"/>
+    <text x="84" y="21" text-anchor="middle" fill="#6ED3A5">Argon2id + AES-256-GCM</text>
+
+    <rect x="180" y="0" width="162" height="32" rx="16" fill="#173025" stroke="#2E8B62" stroke-width="1.2"/>
+    <text x="261" y="21" text-anchor="middle" fill="#6ED3A5">Autenticador 2FA + QR</text>
+
+    <rect x="354" y="0" width="168" height="32" rx="16" fill="#173025" stroke="#2E8B62" stroke-width="1.2"/>
+    <text x="438" y="21" text-anchor="middle" fill="#6ED3A5">Opera / Chrome / Firefox</text>
+
+    <rect x="534" y="0" width="136" height="32" rx="16" fill="#173025" stroke="#2E8B62" stroke-width="1.2"/>
+    <text x="602" y="21" text-anchor="middle" fill="#6ED3A5">SSO · SCIM 2.0</text>
+  </g>
+</svg>
