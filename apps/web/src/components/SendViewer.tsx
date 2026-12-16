@@ -3,8 +3,15 @@ import React, { useEffect, useState } from "react";
 import { ArrowLeft, Check, Clock, Copy, ShieldCheck } from "lucide-react";
 import { base64UrlToBytes, decryptJson, importSymmetricKey } from "@klaveo/crypto";
 import type { Locale } from "@klaveo/shared";
-import { Banner, Button, KlaveoLogo, LocaleToggle, type ThemeMode, ThemeToggle } from "@klaveo/ui";
-import { SmokeBackground } from "./ui/spooky-smoke-animation.js";
+import {
+  AuthSmokeBackdrop,
+  Banner,
+  Button,
+  KlaveoLogo,
+  LocaleToggle,
+  type ThemeMode,
+  ThemeToggle,
+} from "@klaveo/ui";
 import { SkeletonLines, Spinner } from "./ui/xevrion-loader-set.js";
 
 export interface SendViewerProps {
@@ -104,10 +111,7 @@ export const SendViewer: React.FC<SendViewerProps> = ({
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden klaveo-ambient px-4 py-10">
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-        <SmokeBackground smokeColor="#2E8B62" className="opacity-80" />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#08120e]/40 via-transparent to-[#08120e]/70" />
-      </div>
+      <AuthSmokeBackdrop theme={theme} />
 
       <div className="relative z-10 mb-5 flex w-full max-w-lg items-center justify-between gap-2 rounded-panel border border-border klaveo-glass px-3 py-2 shadow-panel">
         <KlaveoLogo size={22} showWordmark />

@@ -26,6 +26,7 @@ import {
   AnimatedSettingsIcon,
   AnimatedShieldCheckIcon,
   AnimatedShieldIcon,
+  AuthSmokeBackdrop,
   Banner,
   Button,
   Input,
@@ -342,17 +343,19 @@ function PopupApp() {
 
   if (!unlocked) {
     return (
-      <div className="klaveo-ambient flex h-full flex-col justify-between p-4 bg-bg overflow-y-auto">
-        <div>
-          <div className="flex items-center justify-between gap-2">
-            <KlaveoLogo size={22} showWordmark />
+      <div className="relative klaveo-ambient flex h-full flex-col justify-between p-4 bg-bg overflow-y-auto">
+        <AuthSmokeBackdrop theme={theme} fixed={false} />
+
+        <div className="relative z-10">
+          <div className="flex items-center justify-between gap-2 rounded-panel border border-border klaveo-glass px-2.5 py-1.5 shadow-panel">
+            <KlaveoLogo size={20} showWordmark />
             <div className="flex items-center gap-1">
               <LocaleToggle locale={locale} onChange={setLocale} />
               <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
             </div>
           </div>
 
-          <AnimatedPage className="mt-4 rounded-panel border border-border bg-surface p-4 shadow-panel">
+          <AnimatedPage className="mt-3.5 rounded-panel border border-border klaveo-glass p-4 shadow-elevated">
             <h1 className="text-[16px] font-semibold text-text">
               {authView === "unlock"
                 ? t("auth.unlockTitle")
@@ -474,7 +477,7 @@ function PopupApp() {
           </AnimatedPage>
         </div>
 
-        <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-caption">
+        <div className="relative z-10 mt-3 flex items-center justify-between rounded-control border border-border klaveo-glass px-2.5 py-1.5 text-caption">
           <span>Zero-knowledge · AES-256-GCM</span>
           <button
             type="button"
