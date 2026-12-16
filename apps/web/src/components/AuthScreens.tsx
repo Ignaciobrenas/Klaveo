@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { KeyRound, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import { type Locale, translate } from "@klaveo/shared";
 import {
+  AuthSmokeBackdrop,
   Banner,
   Button,
   Input,
@@ -13,7 +14,6 @@ import {
   type ThemeMode,
   ThemeToggle,
 } from "@klaveo/ui";
-import { SmokeBackground } from "./ui/spooky-smoke-animation.js";
 import { IndeterminateBar, PulseDots } from "./ui/xevrion-loader-set.js";
 
 export interface AuthScreensProps {
@@ -74,30 +74,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     }
   };
 
-  const showGreenSmoke = mode === "login" || mode === "register";
-  const isLightTheme =
-    theme === "light" ||
-    (theme === "system" &&
-      typeof window !== "undefined" &&
-      !window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden klaveo-ambient px-4 py-10">
-      {showGreenSmoke && (
-        <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-          <SmokeBackground
-            smokeColor={isLightTheme ? "#35A473" : "#2E8B62"}
-            className={isLightTheme ? "opacity-40" : "opacity-90"}
-          />
-          <div
-            className={
-              isLightTheme
-                ? "absolute inset-0 bg-gradient-to-b from-bg/55 via-bg/40 to-bg/70"
-                : "absolute inset-0 bg-gradient-to-b from-[#08120e]/35 via-transparent to-[#08120e]/65"
-            }
-          />
-        </div>
-      )}
+      <AuthSmokeBackdrop theme={theme} />
 
       {/* Barra superior discreta con selector de tema e idioma */}
       <div className="relative z-10 mb-5 flex w-full max-w-[432px] items-center justify-between gap-2 rounded-panel border border-border klaveo-glass px-3 py-2 shadow-panel">
