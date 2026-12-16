@@ -655,6 +655,17 @@ function KlaveoWebAppInner() {
                   void engineRef.current.syncDeleteCipherPermanent(id);
                   pushToast({ message: t("vault.deletedToast") });
                 }}
+                onEmptyTrash={() => {
+                  const trashed = ciphers.filter((c) => Boolean(c.deletedAt));
+                  const next = ciphers.filter((c) => !c.deletedAt);
+                  setCiphers(next);
+                  setSelectedId(null);
+                  void persist(folders, next);
+                  for (const item of trashed) {
+                    void engineRef.current.syncDeleteCipherPermanent(item.id);
+                  }
+                  pushToast({ message: t("vault.deletedToast") });
+                }}
               />
             </AnimatedPage>
           )}
