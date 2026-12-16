@@ -8,12 +8,14 @@ import {
   Download,
   FolderLock,
   LayoutDashboard,
+  LogOut,
   Plus,
   Search,
   Shield,
   UserPlus,
   Users,
 } from "lucide-react";
+import { AdminAuthGate, type AdminSessionInfo } from "./AdminAuthGate.js";
 import {
   type OrgPolicies,
   orgPoliciesSchema,
@@ -80,7 +82,8 @@ function AdminConsoleInner() {
   const { pushToast } = useToast();
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
-  const [tab, setTab] = useState<AdminTab>("members");
+  const [adminSession, setAdminSession] = useState<AdminSessionInfo | null>(null);
+  const [tab, setTab] = useState<AdminTab>("overview");
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
 
   const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
@@ -264,6 +267,18 @@ function AdminConsoleInner() {
     ),
   );
 
+  if (!adminSession) {
+    return (
+      <AdminAuthGate
+        locale={locale}
+        theme={theme}
+        onLocaleChange={setLocale}
+        onThemeChange={setTheme}
+        onAuthenticated={setAdminSession}
+      />
+    );
+  }
+
   return (
     <div className="klaveo-ambient flex h-screen w-screen overflow-hidden bg-bg text-text">
       <aside className="flex w-[252px] shrink-0 flex-col border-r border-border bg-surface/95">
@@ -273,8 +288,13 @@ function AdminConsoleInner() {
         </div>
 
         <div className="border-b border-border px-4 py-3">
-          <div className="text-[13px] font-medium text-text">Klaveo Admin</div>
-          <div className="text-caption">{t("admin.planSubtitle")}</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="truncate text-[13px] font-medium text-text">{adminSession.orgName}</div>
+            <Badge variant={adminSession.connected ? "primary" : "info"}>
+              {adminSession.connected ? "API" : "Local"}
+            </Badge>
+          </div>
+          <div className="truncate text-caption">{adminSession.email}</div>
         </div>
 
         <nav className="flex flex-1 flex-col gap-1 p-2.5" aria-label={t("admin.badge")}>
@@ -318,6 +338,14 @@ function AdminConsoleInner() {
             <LocaleToggle locale={locale} onChange={setLocale} />
             <ThemeToggle theme={theme} onChange={setTheme} locale={locale} compact />
           </div>
+          <button
+            type="button"
+            onClick={() => setAdminSession(null)}
+            className="flex h-8 items-center gap-2 rounded-control px-2 text-[12px] text-muted hover:bg-raised hover:text-danger cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>{t("auth.signOut")}</span>
+          </button>
           <div className="text-caption">{t("admin.zeroKnowledgeFooter")}</div>
         </div>
       </aside>
