@@ -23,7 +23,9 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
-RUN addgroup -S klaveo && adduser -S klaveo -G klaveo
+# Eliminar gestores de paquetes innecesarios en produccion para reducir superficie de ataque y CVEs
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+ && addgroup -S klaveo && adduser -S klaveo -G klaveo
 
 COPY --from=builder --chown=klaveo:klaveo /app/deploy ./
 
