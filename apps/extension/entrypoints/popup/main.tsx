@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Search,
   SendHorizontal,
+  Trash2,
+  User,
   X,
 } from "lucide-react";
 import {
@@ -668,10 +670,30 @@ function PopupApp() {
                             <div className="truncate font-medium text-text">{item.data.name}</div>
                             <div className="truncate text-caption">{item.data.login?.username}</div>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-0.5">
+                            {item.data.login?.username && (
+                              <button
+                                type="button"
+                                aria-label={t("vault.copyUsername")}
+                                title={t("vault.copyUsername")}
+                                onClick={() => {
+                                  void navigator.clipboard.writeText(item.data.login?.username ?? "");
+                                  notify(
+                                    t("vault.copiedClipboard", {
+                                      label: t("vault.username"),
+                                      seconds: 30,
+                                    }),
+                                  );
+                                }}
+                                className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
+                              >
+                                <User className="h-3.5 w-3.5" strokeWidth={1.5} />
+                              </button>
+                            )}
                             <button
                               type="button"
                               aria-label={t("vault.copyPassword")}
+                              title={t("vault.copyPassword")}
                               onClick={() => {
                                 void navigator.clipboard.writeText(item.data.login?.password ?? "");
                                 notify(
@@ -684,6 +706,22 @@ function PopupApp() {
                               className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
                             >
                               <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t("common.delete")}
+                              title={t("common.delete")}
+                              onClick={async () => {
+                                await browser.runtime.sendMessage({
+                                  type: "DELETE_ENTRY",
+                                  entryId: item.id,
+                                } satisfies ExtensionMessage);
+                                await loadVaultState();
+                                notify(t("vault.trashedToast"));
+                              }}
+                              className="flex h-7 w-7 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-danger cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                             </button>
                             <Button
                               size="compact"
