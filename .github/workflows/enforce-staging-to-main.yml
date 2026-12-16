@@ -1,0 +1,41 @@
+# Flujo de control de rama principal:
+# Solo permite Pull Requests dirigidos a main cuyo origen sea la rama staging
+# perteneciente al propio repositorio (impidiendo fusiones desde otras ramas o forks).
+name: Politica de rama main
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions: {}
+
+jobs:
+  enforce-staging-to-main:
+    name: Enforce staging -> main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar que la rama origen es staging
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            echo "Error: no se permiten Pull Requests hacia main desde repositorios externos ($HEAD_REPO)."
+            echo "Abre primero el Pull Request contra la rama staging."
+            exit 1
+          fi
+
+          if [ "$HEAD_REF" != "staging" ]; then
+            echo "Error: la rama origen es '$HEAD_REF', pero main solo acepta Pull Requests desde 'staging'."
+            echo "Fusiona tus cambios en staging antes de promover a main."
+            exit 1
+          fi
+
+          echo "Verificacion correcta: Pull Request valido desde staging hacia main."
