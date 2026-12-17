@@ -231,14 +231,11 @@ export async function registerAuthRoutes(app: FastifyInstance, ctx: AppContext):
         const backoffMs = Math.min(15 * 60_000, 30_000 * 2 ** (user.failedLoginAttempts - 5));
         user.lockedUntil = Date.now() + backoffMs;
       }
-      const remaining = Math.max(0, 5 - user.failedLoginAttempts);
       return sendError(
         reply,
         401,
         ErrorCode.AUTH_INVALID_CREDENTIALS,
-        remaining > 0
-          ? `La contraseña maestra no es correcta. Quedan ${remaining} intentos.`
-          : "La contraseña maestra no es correcta. Cuenta bloqueada temporalmente.",
+        "Credenciales incorrectas",
       );
     }
 

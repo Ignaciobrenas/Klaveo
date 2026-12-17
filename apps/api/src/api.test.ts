@@ -304,4 +304,60 @@ describe("Klaveo API — Integracion y seguridad", () => {
     expect(openapi.statusCode).toBe(200);
     expect(openapi.json().openapi).toBe("3.1.0");
   });
+
+  it("exige clave de acceso en Sends protegidos y bloquea IPv6 mapeadas en SSRF", async () => {
+    const { isPrivateOrReservedIp } = await import("./security.js");
+    expect(isPrivateOrReservedIp("::ffff:172.16.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("::ffff:169.254.169.254")).toBe(true);
+    expect(isPrivateOrReservedIp("::ffff:10.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("1.1.1.1")).toBe(false);
+
+    const { app } = await buildApp({ config: TEST_CONFIG });
+    const u = await registerClientUser(app, "sendtest@empresa.es", "BosqueVerde#2026");
+
+    const createSend = await app.inject({
+      method: "POST",
+      url: "/v1/sends",
+      headers: { authorization: `Bearer ${u.body.accessToken}` },
+      payload: {
+        type: "text",
+        dataEnc: "v1.aes-256-gcm.iv.ct",
+        passwordHash: "secreto-send-2026",
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        maxAccess: 2,
+      },
+    });
+    expect(createSend.statusCode).toBe(201);
+    const sendId = createSend.json().id as string;
+
+    const denied = await app.inject({ method: "GET", url: `/v1/sends/${sendId}/access` });
+    expect(denied.statusCode).toBe(401);
+
+    const allowed = await app.inject({
+      method: "GET",
+      url: `/v1/sends/${sendId}/access`,
+      headers: { "x-send-password": "secreto-send-2026" },
+    });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json().remainingAccesses).toBe(1);
+  });
+
+  it("devuelve respuestas identicas ante usuario inexistente o contraseña incorrecta", async () => {
+    const { app } = await buildApp({ config: TEST_CONFIG });
+    await registerClientUser(app, "real@empresa.es", "ClaveReal#2026");
+
+    const wrongPass = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { email: "real@empresa.es", authHash: "hash-incorrecto-de-prueba-32-caracteres-minimo" },
+    });
+    const unknownUser = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { email: "noexiste@empresa.es", authHash: "hash-incorrecto-de-prueba-32-caracteres-minimo" },
+    });
+    expect(wrongPass.statusCode).toBe(401);
+    expect(unknownUser.statusCode).toBe(401);
+    expect(wrongPass.json().error.message).toBe(unknownUser.json().error.message);
+  });
 });

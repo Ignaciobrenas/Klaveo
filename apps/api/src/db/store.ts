@@ -293,9 +293,9 @@ export class KlaveoDataStore {
   }
 
   /**
-   * Guarda una instantanea del estado cifrado en disco para desarrollo local sin PostgreSQL.
+   * Serializa el estado cifrado en formato JSON para persistencia local o en PostgreSQL.
    */
-  public saveToDisk(filePath: string): void {
+  public toSnapshotJson(): string {
     const snapshot = {
       revisionCounter: this.revisionCounter,
       users: Array.from(this.users.entries()),
@@ -317,8 +317,43 @@ export class KlaveoDataStore {
       ssoConfigs: Array.from(this.ssoConfigs.entries()),
       scimTokens: Array.from(this.scimTokens.entries()),
     };
+    return JSON.stringify(snapshot);
+  }
+
+  /**
+   * Restaura el estado cifrado desde una cadena JSON previamente serializada.
+   */
+  public loadSnapshotJson(jsonText: string): void {
+    const raw = JSON.parse(jsonText) as Record<string, unknown>;
+    if (typeof raw["revisionCounter"] === "number") this.revisionCounter = raw["revisionCounter"];
+    if (Array.isArray(raw["users"])) this.users = new Map(raw["users"] as [string, UserEntity][]);
+    if (Array.isArray(raw["usersByEmail"])) this.usersByEmail = new Map(raw["usersByEmail"] as [string, string][]);
+    if (Array.isArray(raw["devices"])) this.devices = new Map(raw["devices"] as [string, DeviceEntity][]);
+    if (Array.isArray(raw["sessions"])) this.sessions = new Map(raw["sessions"] as [string, SessionEntity][]);
+    if (Array.isArray(raw["sessionsByRefreshHash"]))
+      this.sessionsByRefreshHash = new Map(raw["sessionsByRefreshHash"] as [string, string][]);
+    if (Array.isArray(raw["twoFactor"])) this.twoFactor = new Map(raw["twoFactor"] as [string, TwoFactorEntity[]][]);
+    if (Array.isArray(raw["folders"])) this.folders = new Map(raw["folders"] as [string, FolderEntity][]);
+    if (Array.isArray(raw["ciphers"])) this.ciphers = new Map(raw["ciphers"] as [string, CipherEntity][]);
+    if (Array.isArray(raw["attachments"])) this.attachments = new Map(raw["attachments"] as [string, AttachmentEntity][]);
+    if (Array.isArray(raw["organizations"])) this.organizations = new Map(raw["organizations"] as [string, OrganizationEntity][]);
+    if (Array.isArray(raw["orgMembers"])) this.orgMembers = new Map(raw["orgMembers"] as [string, OrgMemberEntity][]);
+    if (Array.isArray(raw["collections"])) this.collections = new Map(raw["collections"] as [string, CollectionEntity][]);
+    if (Array.isArray(raw["groups"])) this.groups = new Map(raw["groups"] as [string, GroupEntity][]);
+    if (Array.isArray(raw["sends"])) this.sends = new Map(raw["sends"] as [string, SendEntity][]);
+    if (Array.isArray(raw["emergencyAccess"]))
+      this.emergencyAccess = new Map(raw["emergencyAccess"] as [string, EmergencyAccessEntity][]);
+    if (Array.isArray(raw["events"])) this.events = raw["events"] as AuditEventEntity[];
+    if (Array.isArray(raw["ssoConfigs"])) this.ssoConfigs = new Map(raw["ssoConfigs"] as [string, SsoConfig][]);
+    if (Array.isArray(raw["scimTokens"])) this.scimTokens = new Map(raw["scimTokens"] as [string, ScimTokenEntity][]);
+  }
+
+  /**
+   * Guarda una instantanea del estado cifrado en disco para desarrollo local sin PostgreSQL.
+   */
+  public saveToDisk(filePath: string): void {
     try {
-      fs.writeFileSync(filePath, JSON.stringify(snapshot, null, 2), "utf8");
+      fs.writeFileSync(filePath, this.toSnapshotJson(), "utf8");
     } catch {
       // Ignorar errores de escritura en disco en entornos de solo lectura
     }
@@ -330,28 +365,7 @@ export class KlaveoDataStore {
   public loadFromDisk(filePath: string): void {
     if (!fs.existsSync(filePath)) return;
     try {
-      const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
-      if (typeof raw["revisionCounter"] === "number") this.revisionCounter = raw["revisionCounter"];
-      if (Array.isArray(raw["users"])) this.users = new Map(raw["users"] as [string, UserEntity][]);
-      if (Array.isArray(raw["usersByEmail"])) this.usersByEmail = new Map(raw["usersByEmail"] as [string, string][]);
-      if (Array.isArray(raw["devices"])) this.devices = new Map(raw["devices"] as [string, DeviceEntity][]);
-      if (Array.isArray(raw["sessions"])) this.sessions = new Map(raw["sessions"] as [string, SessionEntity][]);
-      if (Array.isArray(raw["sessionsByRefreshHash"]))
-        this.sessionsByRefreshHash = new Map(raw["sessionsByRefreshHash"] as [string, string][]);
-      if (Array.isArray(raw["twoFactor"])) this.twoFactor = new Map(raw["twoFactor"] as [string, TwoFactorEntity[]][]);
-      if (Array.isArray(raw["folders"])) this.folders = new Map(raw["folders"] as [string, FolderEntity][]);
-      if (Array.isArray(raw["ciphers"])) this.ciphers = new Map(raw["ciphers"] as [string, CipherEntity][]);
-      if (Array.isArray(raw["attachments"])) this.attachments = new Map(raw["attachments"] as [string, AttachmentEntity][]);
-      if (Array.isArray(raw["organizations"])) this.organizations = new Map(raw["organizations"] as [string, OrganizationEntity][]);
-      if (Array.isArray(raw["orgMembers"])) this.orgMembers = new Map(raw["orgMembers"] as [string, OrgMemberEntity][]);
-      if (Array.isArray(raw["collections"])) this.collections = new Map(raw["collections"] as [string, CollectionEntity][]);
-      if (Array.isArray(raw["groups"])) this.groups = new Map(raw["groups"] as [string, GroupEntity][]);
-      if (Array.isArray(raw["sends"])) this.sends = new Map(raw["sends"] as [string, SendEntity][]);
-      if (Array.isArray(raw["emergencyAccess"]))
-        this.emergencyAccess = new Map(raw["emergencyAccess"] as [string, EmergencyAccessEntity][]);
-      if (Array.isArray(raw["events"])) this.events = raw["events"] as AuditEventEntity[];
-      if (Array.isArray(raw["ssoConfigs"])) this.ssoConfigs = new Map(raw["ssoConfigs"] as [string, SsoConfig][]);
-      if (Array.isArray(raw["scimTokens"])) this.scimTokens = new Map(raw["scimTokens"] as [string, ScimTokenEntity][]);
+      this.loadSnapshotJson(fs.readFileSync(filePath, "utf8"));
     } catch {
       // Si el archivo local esta danado, iniciar limpio
     }

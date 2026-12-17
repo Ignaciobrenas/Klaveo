@@ -11,6 +11,13 @@ import {
   UserCheck,
 } from "lucide-react";
 import {
+  base64UrlToBytes,
+  buildCipherAad,
+  createKdfParams,
+  deriveMasterKeys,
+  encryptJson,
+} from "@klaveo/crypto";
+import {
   exportVaultItemsToCsv,
   type ImportSourceFormat,
   importVaultItems,
@@ -61,7 +68,7 @@ export const ImportExportView: React.FC<{
     }
   };
 
-  const handleExport = (exportFormat: "csv" | "encrypted_json") => {
+  const handleExport = async (exportFormat: "csv" | "encrypted_json") => {
     if (policies.disableExport) {
       onNotify(t("ie.exportBlockedDesc"));
       return;
@@ -87,17 +94,33 @@ export const ImportExportView: React.FC<{
       );
       filename = "klaveo-export.csv";
     } else {
+      const kdfParams = createKdfParams({ memoryKiB: 32768, iterations: 3, parallelism: 2 });
+      const { protectionKey } = await deriveMasterKeys(
+        confirmPassword,
+        base64UrlToBytes(kdfParams.salt),
+        kdfParams,
+      );
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        count: active.length,
+        folders,
+        items: active,
+      };
+      const encrypted = await encryptJson(
+        protectionKey,
+        payload,
+        buildCipherAad({ purpose: "vault-export-v1" }),
+      );
       content = JSON.stringify(
         {
-          format: "klaveo-export-v1",
-          exportedAt: new Date().toISOString(),
-          count: active.length,
-          items: active,
+          format: "klaveo-encrypted-export-v1",
+          kdfParams,
+          encrypted,
         },
         null,
         2,
       );
-      filename = "klaveo-export.json";
+      filename = "klaveo-export.encrypted.json";
     }
 
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });

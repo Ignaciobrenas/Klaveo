@@ -129,7 +129,7 @@ export interface LocaleToggleProps {
 }
 
 /**
- * Selector compacto redondeado para cambiar entre Español (ES) e Inglés (EN).
+ * Selector compacto redondeado para cambiar entre Español (ES), Catalán (CA) e Inglés (EN).
  */
 export const LocaleToggle: React.FC<LocaleToggleProps> = ({
   locale,
@@ -138,6 +138,7 @@ export const LocaleToggle: React.FC<LocaleToggleProps> = ({
 }) => {
   const items: Array<{ id: Locale; label: string; title: string }> = [
     { id: "es", label: "ES", title: "Español" },
+    { id: "ca", label: "CA", title: "Català" },
     { id: "en", label: "EN", title: "English" },
   ];
 

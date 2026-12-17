@@ -398,7 +398,36 @@ export class KlaveoClient {
   }
 
   public getOrgEvents(orgId: string, format: "json" | "csv" = "json") {
-    return this.request(`/v1/orgs/${orgId}/events?format=${format}`);
+    return this.request<{
+      events: Array<{
+        id: string;
+        createdAt: string;
+        actorEmail: string | null;
+        type: string;
+        targetId: string | null;
+        ip: string;
+      }>;
+    }>(`/v1/orgs/${orgId}/events?format=${format}`);
+  }
+
+  public createCollection(orgId: string, nameEnc: string) {
+    return this.request<{ id: string; orgId: string; nameEnc: string }>(
+      `/v1/orgs/${orgId}/collections`,
+      {
+        method: "POST",
+        body: JSON.stringify({ nameEnc }),
+      },
+    );
+  }
+
+  public revokeMember(orgId: string, memberId: string) {
+    return this.request<{ revoked: boolean }>(`/v1/orgs/${orgId}/members/${memberId}`, {
+      method: "DELETE",
+    });
+  }
+
+  public getSso(orgId: string) {
+    return this.request<{ sso: SsoConfig | null }>(`/v1/orgs/${orgId}/sso`);
   }
 
   public updateSso(orgId: string, config: SsoConfig) {
@@ -406,5 +435,15 @@ export class KlaveoClient {
       method: "PUT",
       body: JSON.stringify(config),
     });
+  }
+
+  public createScimToken(orgId: string, name = "Token SCIM") {
+    return this.request<{ id: string; name: string; token: string }>(
+      `/v1/orgs/${orgId}/scim/tokens`,
+      {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      },
+    );
   }
 }

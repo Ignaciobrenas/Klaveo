@@ -144,12 +144,12 @@ export class ClientVaultEngine {
       kdfParams,
     );
 
-    const userId = crypto.randomUUID();
-    const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey, userId);
-    const rsa = await generateUserRsaKeyPair(userKey, userId, 2048);
+    const localUserId = crypto.randomUUID();
+    const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey);
+    const rsa = await generateUserRsaKeyPair(userKey, undefined, 2048);
 
     // Intentar registro contra la API; si no esta levantada, operar en modo local cifrado
-    let finalUserId: string = userId;
+    let finalUserId: string = localUserId;
     try {
       const apiRes = await this.sdk.register({
         email: params.email,

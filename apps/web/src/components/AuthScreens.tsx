@@ -4,12 +4,14 @@ import { motion } from "framer-motion";
 import { KeyRound, Lock, ShieldCheck, Smartphone } from "lucide-react";
 import { type Locale, translate } from "@klaveo/shared";
 import {
+  AnimatedTabs,
   AuthSmokeBackdrop,
   Banner,
   Button,
   Input,
   KlaveoLogo,
   LocaleToggle,
+  OtpInput,
   PasswordField,
   type ThemeMode,
   ThemeToggle,
@@ -168,41 +170,33 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
               <div className="text-[13px] font-medium text-text">
                 {t("auth.twoFactorTitle")}
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: "totp", label: t("auth.twoFactorTotp"), icon: Smartphone },
-                    { id: "webauthn", label: t("auth.twoFactorKey"), icon: KeyRound },
-                    { id: "recovery", label: t("auth.twoFactorRecovery"), icon: ShieldCheck },
-                  ] as const
-                ).map((m) => {
-                  const Icon = m.icon;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setTwoFactorMethod(m.id)}
-                      className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-control border text-[12px] transition-colors cursor-pointer ${
-                        twoFactorMethod === m.id
-                          ? "border-accent bg-raised text-text font-medium"
-                          : "border-border bg-surface text-muted hover:text-text"
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <Input
-                label={t("auth.twoFactorCode")}
-                inputMode={twoFactorMethod === "totp" ? "numeric" : "text"}
-                autoComplete="one-time-code"
-                value={twoFactorCode}
-                onChange={(e) => setTwoFactorCode(e.target.value)}
-                placeholder={twoFactorMethod === "totp" ? "123456" : t("auth.twoFactorPlaceholder")}
-                required
+              <AnimatedTabs
+                layoutId="auth-2fa-method"
+                value={twoFactorMethod}
+                onChange={setTwoFactorMethod}
+                tabs={[
+                  { id: "totp", label: t("auth.twoFactorTotp"), icon: Smartphone },
+                  { id: "webauthn", label: t("auth.twoFactorKey"), icon: KeyRound },
+                  { id: "recovery", label: t("auth.twoFactorRecovery"), icon: ShieldCheck },
+                ]}
               />
+              {twoFactorMethod === "totp" ? (
+                <OtpInput
+                  label={t("auth.twoFactorCode")}
+                  value={twoFactorCode}
+                  onChange={setTwoFactorCode}
+                />
+              ) : (
+                <Input
+                  label={t("auth.twoFactorCode")}
+                  inputMode="text"
+                  autoComplete="one-time-code"
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value)}
+                  placeholder={t("auth.twoFactorPlaceholder")}
+                  required
+                />
+              )}
             </div>
           )}
 

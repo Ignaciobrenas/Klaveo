@@ -8,3 +8,4 @@ export * from "./components/ThemeLocaleControls.js";
 export * from "./components/Motion.js";
 export * from "./components/AnimatedIcons.js";
 export * from "./components/SmokeBackground.js";
+export * from "./components/TwentyFirst.js";

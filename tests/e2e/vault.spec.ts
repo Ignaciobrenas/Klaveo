@@ -13,8 +13,8 @@ test.describe("Flujo completo de la boveda web Klaveo", () => {
     await page.getByLabel("Contraseña maestra").fill("Abeto-Esmeralda9-Bosque!2026");
     await page.getByRole("button", { name: "Crear cuenta" }).click();
 
-    // Comprobar que se cargan los elementos cifrados iniciales
-    await expect(page.getByText("GitHub")).toBeVisible({ timeout: 15_000 });
+    // Comprobar que se abre la boveda vacia sin errores
+    await expect(page.getByRole("button", { name: "Nuevo elemento" })).toBeVisible({ timeout: 15_000 });
 
     // Crear un nuevo elemento cifrado
     await page.getByRole("button", { name: "Nuevo elemento" }).click();

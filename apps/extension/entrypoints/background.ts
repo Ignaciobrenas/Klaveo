@@ -631,13 +631,12 @@ export default defineBackground(() => {
           );
 
           let userId: string = crypto.randomUUID();
-          const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey, userId);
+          const { userKey, protectedUserKey } = await generateProtectedUserKey(protectionKey);
           const rawUserKeyBytes = await decryptBytes(
             protectionKey,
             protectedUserKey,
-            buildCipherAad({ userId, purpose: "user-key" }),
           );
-          const rsa = await generateUserRsaKeyPair(userKey, userId, 2048);
+          const rsa = await generateUserRsaKeyPair(userKey, undefined, 2048);
 
           let accessToken: string | null = null;
           let refreshToken: string | null = null;

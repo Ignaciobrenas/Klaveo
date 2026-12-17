@@ -6,7 +6,11 @@ import pg from "pg";
 import { loadConfig } from "../config.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const migrationsDir = path.resolve(__dirname, "../../migrations");
+const migrationsDir = [
+  path.resolve(__dirname, "../../migrations"),
+  path.resolve(__dirname, "../migrations"),
+  path.resolve(process.cwd(), "migrations"),
+].find((p) => fs.existsSync(p)) ?? path.resolve(__dirname, "../../migrations");
 
 export async function runMigrations(databaseUrl: string): Promise<string[]> {
   const client = new pg.Client({ connectionString: databaseUrl });

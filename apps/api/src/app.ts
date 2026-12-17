@@ -4,6 +4,7 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import Fastify, { type FastifyInstance } from "fastify";
+import pg from "pg";
 import { ErrorCode } from "@klaveo/shared";
 import { type AppConfig, loadConfig } from "./config.js";
 import { createAppContext } from "./context.js";
@@ -32,6 +33,29 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
       : null;
   if (devStorePath) {
     store.loadFromDisk(devStorePath);
+  }
+  const pgPool =
+    !options.store && config.DATABASE_URL && config.NODE_ENV !== "test"
+      ? new pg.Pool({ connectionString: config.DATABASE_URL })
+      : null;
+  if (pgPool) {
+    try {
+      await pgPool.query(`
+        CREATE TABLE IF NOT EXISTS klaveo_runtime_snapshots (
+          id TEXT PRIMARY KEY,
+          payload TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      const res = await pgPool.query<{ payload: string }>(
+        "SELECT payload FROM klaveo_runtime_snapshots WHERE id = 'primary'",
+      );
+      if (res.rows[0]?.payload) {
+        store.loadSnapshotJson(res.rows[0].payload);
+      }
+    } catch {
+      // Continuar en memoria si la base de datos aun no esta lista
+    }
   }
   const metrics = new MetricsRegistry();
 
@@ -126,8 +150,28 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<{
     ) {
       store.saveToDisk(devStorePath);
     }
+    if (
+      pgPool &&
+      ["POST", "PUT", "DELETE", "PATCH"].includes(request.method) &&
+      reply.statusCode < 400
+    ) {
+      void pgPool
+        .query(
+          `INSERT INTO klaveo_runtime_snapshots (id, payload, updated_at)
+           VALUES ('primary', $1, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          [store.toSnapshotJson()],
+        )
+        .catch(() => undefined);
+    }
     return payload;
   });
+
+  if (pgPool) {
+    app.addHook("onClose", async () => {
+      await pgPool.end();
+    });
+  }
 
   app.setErrorHandler((error, _request, reply) => {
     const errObj = error as { statusCode?: number; message?: string };

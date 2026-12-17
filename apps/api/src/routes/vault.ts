@@ -530,6 +530,12 @@ export async function registerVaultRoutes(app: FastifyInstance, ctx: AppContext)
 
   app.get("/v1/sends/:id/access", async (request, reply) => {
     const { id } = request.params as { id: string };
+    const query = request.query as { password?: string };
+    const providedPass =
+      query.password ??
+      (typeof request.headers["x-send-password"] === "string"
+        ? request.headers["x-send-password"]
+        : undefined);
     const send = ctx.store.sends.get(id);
     if (!send) {
       return sendError(reply, 404, ErrorCode.SEND_EXPIRED_OR_EXHAUSTED, "Enlace temporal no disponible");
@@ -540,6 +546,14 @@ export async function registerVaultRoutes(app: FastifyInstance, ctx: AppContext)
         410,
         ErrorCode.SEND_EXPIRED_OR_EXHAUSTED,
         "Este enlace temporal ha caducado o superado el limite de accesos",
+      );
+    }
+    if (send.passwordHash && providedPass !== send.passwordHash) {
+      return sendError(
+        reply,
+        401,
+        ErrorCode.AUTH_UNAUTHORIZED,
+        "Se requiere la clave de acceso correcta para este envio temporal",
       );
     }
     send.accessCount += 1;
