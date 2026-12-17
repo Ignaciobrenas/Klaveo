@@ -20,7 +20,7 @@
     "@fastify/helmet": "^13.0.1",
     "@klaveo/crypto": "workspace:*",
     "@klaveo/shared": "workspace:*",
-    "fastify": "^5.2.2",
+    "fastify": "^5.12.9",
     "hash-wasm": "^4.12.0",
     "pg": "^8.14.1",
     "pg-boss": "^10.3.2",
