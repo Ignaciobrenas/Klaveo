@@ -36,10 +36,14 @@ import {
   PasswordField,
   SecretText,
   Select,
+  SpotlightCard,
+  Switch,
   Textarea,
   type ThemeMode,
   ThemeToggle,
+  VaultSecurityBento,
 } from "@klaveo/ui";
+import type { WebPreferences } from "../state/preferences.js";
 import type { VaultCipher, VaultFolder } from "../state/vaultStore.js";
 
 export const ImportExportView: React.FC<{
@@ -443,27 +447,29 @@ export const SettingsView: React.FC<{
   email: string;
   theme: ThemeMode;
   locale: Locale;
-  autoLockMinutes: number;
+  prefs: WebPreferences;
   twoFactorEnabled: boolean;
   onEnableTotp: () => Promise<{ secret: string; otpauthUri: string }>;
   onVerifyTotp: (code: string) => Promise<{ enabled: boolean; recoveryCodes: string[] }>;
   onDisableTotp: () => Promise<void>;
   onThemeChange: (t: ThemeMode) => void;
   onLocaleChange: (l: Locale) => void;
-  onAutoLockChange: (m: number) => void;
+  onUpdatePrefs: (patch: Partial<WebPreferences>) => void;
+  onResetPrefs: () => void;
   onNotify: (msg: string) => void;
 }> = ({
   email,
   theme,
   locale,
-  autoLockMinutes,
+  prefs,
   twoFactorEnabled,
   onEnableTotp,
   onVerifyTotp,
   onDisableTotp,
   onThemeChange,
   onLocaleChange,
-  onAutoLockChange,
+  onUpdatePrefs,
+  onResetPrefs,
   onNotify,
 }) => {
   const [totpEnabled, setTotpEnabled] = useState(twoFactorEnabled);
@@ -531,12 +537,29 @@ export const SettingsView: React.FC<{
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
-      <header>
-        <h1 className="text-title text-text">{t("settings.title")}</h1>
-        <p className="mt-1 text-caption">{email}</p>
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-title text-text">{t("settings.title")}</h1>
+          <p className="mt-1 text-caption">{email}</p>
+        </div>
+        <Button size="compact" variant="ghost" onClick={onResetPrefs}>
+          {locale === "en" ? "Restore defaults" : "Restablecer ajustes"}
+        </Button>
       </header>
 
-      <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-5">
+      <VaultSecurityBento
+        title={t("auth.zeroKnowledgeTitle")}
+        subtitle={
+          locale === "en"
+            ? "Preferences persist locally in your browser; secrets stay end-to-end encrypted."
+            : locale === "ca"
+              ? "Les preferències es desen localment al navegador; els secrets continuen xifrats d'extrem a extrem."
+              : "Tus preferencias persisten localmente en el navegador; tus secretos siguen cifrados de extremo a extremo."
+        }
+        statusLabel={totpEnabled ? "2FA + AES-256" : "AES-256-GCM"}
+      />
+
+      <SpotlightCard className="p-5 flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-[13px] font-medium text-text">{t("settings.interfaceTheme")}</div>
@@ -553,20 +576,59 @@ export const SettingsView: React.FC<{
           <LocaleToggle locale={locale} onChange={onLocaleChange} />
         </div>
 
-        <div className="border-t border-border pt-4 max-w-xs">
+        <div className="border-t border-border pt-4">
+          <Switch
+            checked={prefs.compactDensity}
+            onCheckedChange={(v) => onUpdatePrefs({ compactDensity: v })}
+            label={locale === "en" ? "Compact vault list" : "Lista compacta de la bóveda"}
+            description={
+              locale === "en"
+                ? "Show more credentials per screen with reduced row padding."
+                : "Muestra más credenciales por pantalla con filas más densas."
+            }
+          />
+        </div>
+
+        <div className="border-t border-border pt-4">
+          <Switch
+            checked={prefs.privacyMode}
+            onCheckedChange={(v) => onUpdatePrefs({ privacyMode: v })}
+            label={locale === "en" ? "Start in Privacy Mode" : "Modo privacidad activado"}
+            description={
+              locale === "en"
+                ? "Blur sensitive usernames and secrets until hovered or copied."
+                : "Difumina usuarios y secretos hasta pasar el cursor o copiarlos."
+            }
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-border pt-4">
           <Select
             label={t("settings.autoLock")}
-            value={String(autoLockMinutes)}
-            onChange={(e) => onAutoLockChange(Number(e.target.value))}
+            value={String(prefs.autoLockMinutes)}
+            onChange={(e) => onUpdatePrefs({ autoLockMinutes: Number(e.target.value) })}
             options={[
               { value: "1", label: t("settings.min1") },
               { value: "5", label: t("settings.min5") },
               { value: "15", label: t("settings.min15") },
               { value: "60", label: t("settings.hour1") },
+              { value: "0", label: locale === "en" ? "Never" : "Nunca" },
+            ]}
+          />
+          <Select
+            label={t("ext.clipboardClear")}
+            value={String(prefs.clipboardClearSeconds)}
+            onChange={(e) => onUpdatePrefs({ clipboardClearSeconds: Number(e.target.value) })}
+            options={[
+              { value: "10", label: "10 s" },
+              { value: "20", label: "20 s" },
+              { value: "30", label: "30 s" },
+              { value: "60", label: "60 s" },
+              { value: "0", label: locale === "en" ? "Never" : "Nunca" },
             ]}
           />
         </div>
-      </section>
+      </SpotlightCard>
 
       <section className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
         <div className="flex items-center justify-between gap-4">

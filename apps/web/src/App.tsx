@@ -61,6 +61,12 @@ import {
   type VaultCipher,
   type VaultFolder,
 } from "./state/vaultStore.js";
+import {
+  loadWebPreferences,
+  resetWebPreferences,
+  saveWebPreferences,
+  type WebPreferences,
+} from "./state/preferences.js";
 
 type NavSection =
   | "vault"
@@ -79,6 +85,11 @@ function KlaveoWebAppInner() {
   const { theme, setTheme } = useTheme();
   const { locale, setLocale } = useLocale();
   const engineRef = useRef(new ClientVaultEngine("/api"));
+  const [prefs, setPrefs] = useState<WebPreferences>(() => loadWebPreferences());
+
+  const updatePrefs = useCallback((patch: Partial<WebPreferences>) => {
+    setPrefs((prev) => saveWebPreferences({ ...prev, ...patch }));
+  }, []);
 
   const t = useCallback(
     (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
@@ -101,9 +112,7 @@ function KlaveoWebAppInner() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [section, setSection] = useState<NavSection>("vault");
   const [hoveredNav, setHoveredNav] = useState<string | null>(null);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [privacyMode, setPrivacyMode] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [sendRoute, setSendRoute] = useState<{ id: string; key: string } | null>(() => {
     if (typeof window === "undefined") return null;
@@ -111,8 +120,11 @@ function KlaveoWebAppInner() {
     if (!match) return null;
     return { id: match[1]!, key: window.location.hash.replace(/^#/, "") };
   });
-  const [autoLockMinutes, setAutoLockMinutes] = useState(15);
   const [syncingVault, setSyncingVault] = useState(false);
+  const sidebarCollapsed = prefs.sidebarCollapsed;
+  const privacyMode = prefs.privacyMode;
+  const autoLockMinutes = prefs.autoLockMinutes;
+  const clipboardClearSeconds = prefs.clipboardClearSeconds;
 
   // Estado de cuenta atras visible del portapapeles
   const [clipboardRemaining, setClipboardRemaining] = useState<number>(0);
@@ -159,10 +171,17 @@ function KlaveoWebAppInner() {
       if (!value) return;
       void navigator.clipboard?.writeText(value);
       pushToast({
-        message: t("vault.copiedClipboard", { label, seconds: CLIPBOARD_CLEAR_SECONDS }),
+        message:
+          clipboardClearSeconds > 0
+            ? t("vault.copiedClipboard", { label, seconds: clipboardClearSeconds })
+            : `${label} ${t("common.copied").toLowerCase()}.`,
       });
       if (clipboardIntervalRef.current) window.clearInterval(clipboardIntervalRef.current);
-      setClipboardRemaining(CLIPBOARD_CLEAR_SECONDS);
+      if (clipboardClearSeconds <= 0) {
+        setClipboardRemaining(0);
+        return;
+      }
+      setClipboardRemaining(clipboardClearSeconds);
       clipboardIntervalRef.current = window.setInterval(() => {
         setClipboardRemaining((prev) => {
           if (prev <= 1) {
@@ -177,7 +196,7 @@ function KlaveoWebAppInner() {
         });
       }, 1000);
     },
-    [pushToast, t],
+    [pushToast, t, clipboardClearSeconds],
   );
 
   useEffect(() => {
@@ -204,7 +223,7 @@ function KlaveoWebAppInner() {
         }
       } else if (mod && e.shiftKey && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        setPrivacyMode((v) => !v);
+        updatePrefs({ privacyMode: !privacyMode });
       } else if (
         e.key === "?" &&
         !(e.target instanceof HTMLInputElement) &&
@@ -443,7 +462,7 @@ function KlaveoWebAppInner() {
           {!sidebarCollapsed && <KlaveoLogo size={22} showWordmark />}
           <button
             type="button"
-            onClick={() => setSidebarCollapsed((v) => !v)}
+            onClick={() => updatePrefs({ sidebarCollapsed: !sidebarCollapsed })}
             aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
             className="flex h-8 w-8 items-center justify-center rounded-control text-muted hover:bg-raised hover:text-text cursor-pointer"
           >
@@ -504,7 +523,7 @@ function KlaveoWebAppInner() {
           <div className="flex flex-col gap-0.5">
             <button
               type="button"
-              onClick={() => setPrivacyMode((v) => !v)}
+              onClick={() => updatePrefs({ privacyMode: !privacyMode })}
               title={
                 locale === "en"
                   ? "Privacy blur mode (Ctrl+Shift+B)"
@@ -600,6 +619,7 @@ function KlaveoWebAppInner() {
                 ciphers={ciphers}
                 selectedId={selectedId}
                 privacyMode={privacyMode}
+                compactDensity={prefs.compactDensity}
                 onSelectId={setSelectedId}
                 onCopySecret={copySecret}
                 onOpenCommandPalette={() => setPaletteOpen(true)}
@@ -706,7 +726,13 @@ function KlaveoWebAppInner() {
 
           {section === "generator" && (
             <AnimatedPage pageKey="generator">
-              <GeneratorView locale={locale} onCopy={copySecret} />
+              <GeneratorView
+                locale={locale}
+                defaultLength={prefs.generatorLength}
+                defaultWords={prefs.generatorWords}
+                onDefaultsChange={(patch) => updatePrefs(patch)}
+                onCopy={copySecret}
+              />
             </AnimatedPage>
           )}
 
@@ -792,7 +818,7 @@ function KlaveoWebAppInner() {
                 email={engineRef.current.currentUser?.email ?? ""}
                 theme={theme}
                 locale={locale}
-                autoLockMinutes={autoLockMinutes}
+                prefs={prefs}
                 twoFactorEnabled={engineRef.current.currentUser?.twoFactorEnabled ?? false}
                 onEnableTotp={() => engineRef.current.sdk.enableTotp()}
                 onVerifyTotp={async (code) => {
@@ -810,7 +836,26 @@ function KlaveoWebAppInner() {
                 }}
                 onThemeChange={setTheme}
                 onLocaleChange={setLocale}
-                onAutoLockChange={setAutoLockMinutes}
+                onUpdatePrefs={(patch) => {
+                  updatePrefs(patch);
+                  pushToast({
+                    message:
+                      locale === "en"
+                        ? "Preferences saved."
+                        : locale === "ca"
+                          ? "Preferències desades."
+                          : "Configuración guardada.",
+                  });
+                }}
+                onResetPrefs={() => {
+                  setPrefs(resetWebPreferences());
+                  pushToast({
+                    message:
+                      locale === "en"
+                        ? "Preferences restored to defaults."
+                        : "Preferencias restablecidas.",
+                  });
+                }}
                 onNotify={(msg) => pushToast({ message: msg })}
               />
             </AnimatedPage>

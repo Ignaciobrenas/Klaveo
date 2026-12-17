@@ -1,26 +1,29 @@
 // Generador de contraseñas y frases de paso completamente localizado (es/en) con bordes redondeados
 import React, { useMemo, useState } from "react";
-import { Copy, RefreshCw } from "lucide-react";
+import { Copy, KeyRound, RefreshCw, Sparkles } from "lucide-react";
 import {
   evaluatePasswordStrength,
   generatePassphrase,
   generatePassword,
 } from "@klaveo/crypto";
 import { type Locale, translate } from "@klaveo/shared";
-import { Badge, Button, Checkbox, Input, Select, Switch } from "@klaveo/ui";
+import { AnimatedTabs, Badge, Button, Checkbox, Input, Select, SpotlightCard, Switch } from "@klaveo/ui";
 
 export const GeneratorView: React.FC<{
   locale: Locale;
+  defaultLength?: number;
+  defaultWords?: number;
+  onDefaultsChange?: (patch: { generatorLength?: number; generatorWords?: number }) => void;
   onCopy: (label: string, value: string) => void;
-}> = ({ locale, onCopy }) => {
+}> = ({ locale, defaultLength = 20, defaultWords = 5, onDefaultsChange, onCopy }) => {
   const [mode, setMode] = useState<"password" | "passphrase">("password");
-  const [length, setLength] = useState(20);
+  const [length, setLength] = useState(defaultLength);
   const [uppercase, setUppercase] = useState(true);
   const [lowercase, setLowercase] = useState(true);
   const [digits, setDigits] = useState(true);
   const [symbols, setSymbols] = useState(true);
   const [excludeAmbiguous, setExcludeAmbiguous] = useState(true);
-  const [words, setWords] = useState(5);
+  const [words, setWords] = useState(defaultWords);
   const [separator, setSeparator] = useState("-");
   const [capitalize, setCapitalize] = useState(true);
   const [includeNumber, setIncludeNumber] = useState(true);
@@ -70,7 +73,7 @@ export const GeneratorView: React.FC<{
         <p className="mt-1 text-caption">{t("gen.subtitle")}</p>
       </header>
 
-      <div className="rounded-panel border border-border bg-surface p-5 shadow-panel">
+      <SpotlightCard className="p-5">
         <div className="flex items-center justify-between gap-3 rounded-card border border-border bg-bg px-4 py-4">
           <code className="break-all text-[18px] text-accent text-secret">{generated}</code>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -92,16 +95,16 @@ export const GeneratorView: React.FC<{
           <span className="text-muted">{t("gen.estimatedStrength")}</span>
           <Badge variant={strength.score >= 3 ? "primary" : "warning"}>{strength.label}</Badge>
         </div>
-      </div>
+      </SpotlightCard>
 
       <div className="rounded-panel border border-border bg-surface p-5 shadow-panel flex flex-col gap-4">
-        <Select
-          label={t("gen.mode")}
+        <AnimatedTabs
+          layoutId="generator-mode-tab"
           value={mode}
-          onChange={(e) => setMode(e.target.value as "password" | "passphrase")}
-          options={[
-            { value: "password", label: t("gen.modePassword") },
-            { value: "passphrase", label: t("gen.modePassphrase") },
+          onChange={setMode}
+          tabs={[
+            { id: "password", label: t("gen.modePassword"), icon: KeyRound },
+            { id: "passphrase", label: t("gen.modePassphrase"), icon: Sparkles },
           ]}
         />
 
@@ -117,7 +120,11 @@ export const GeneratorView: React.FC<{
                 min={8}
                 max={64}
                 value={length}
-                onChange={(e) => setLength(Number(e.target.value))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setLength(val);
+                  onDefaultsChange?.({ generatorLength: val });
+                }}
                 className="accent-[var(--primary)]"
               />
             </div>

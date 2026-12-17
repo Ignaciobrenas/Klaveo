@@ -246,6 +246,9 @@ export class ClientVaultEngine {
 
       const synced = await this.sdk.sync();
       this.policies = synced.policies;
+      if (this.currentUser && typeof synced.profile.twoFactorEnabled === "boolean") {
+        this.currentUser.twoFactorEnabled = synced.profile.twoFactorEnabled;
+      }
 
       const folders: VaultFolder[] = [];
       for (const f of synced.folders) {
@@ -570,6 +573,9 @@ export class ClientVaultEngine {
       const userId = this.currentUser.id;
       const synced = await this.sdk.sync();
       this.policies = synced.policies;
+      if (this.currentUser && typeof synced.profile.twoFactorEnabled === "boolean") {
+        this.currentUser.twoFactorEnabled = synced.profile.twoFactorEnabled;
+      }
 
       const folders: VaultFolder[] = [];
       for (const f of synced.folders) {
