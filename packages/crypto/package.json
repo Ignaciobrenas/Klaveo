@@ -23,7 +23,7 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
-    "@zxcvbn-ts/core": "^3.0.4",
+    "@zxcvbn-ts/core": "^4.3.0",
     "@zxcvbn-ts/language-common": "^3.0.4",
     "hash-wasm": "^4.12.0"
   },
