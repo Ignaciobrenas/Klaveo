@@ -360,4 +360,44 @@ describe("Klaveo API — Integracion y seguridad", () => {
     expect(unknownUser.statusCode).toBe(401);
     expect(wrongPass.json().error.message).toBe(unknownUser.json().error.message);
   });
+
+  it("emite URI otpauth compatible con Microsoft Authenticator y permite desactivar 2FA", async () => {
+    const { app } = await buildApp({ config: TEST_CONFIG });
+    const u = await registerClientUser(app, "msauth@empresa.es", "BosqueVerde#2026");
+
+    const enableRes = await app.inject({
+      method: "POST",
+      url: "/v1/2fa/totp/enable",
+      headers: { authorization: `Bearer ${u.body.accessToken}` },
+    });
+    expect(enableRes.statusCode).toBe(200);
+    const { secret, otpauthUri } = enableRes.json() as { secret: string; otpauthUri: string };
+    expect(otpauthUri).toContain("algorithm=SHA1");
+    expect(otpauthUri).toContain("digits=6");
+    expect(otpauthUri).toContain("period=30");
+
+    const { code } = await generateTotp({ secret });
+    const verifyRes = await app.inject({
+      method: "POST",
+      url: "/v1/2fa/totp/verify",
+      headers: { authorization: `Bearer ${u.body.accessToken}` },
+      payload: { code },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+
+    const disableRes = await app.inject({
+      method: "POST",
+      url: "/v1/2fa/totp/disable",
+      headers: { authorization: `Bearer ${u.body.accessToken}` },
+    });
+    expect(disableRes.statusCode).toBe(200);
+    expect(disableRes.json().enabled).toBe(false);
+
+    const loginNo2fa = await app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      payload: { email: "msauth@empresa.es", authHash: u.authHash },
+    });
+    expect(loginNo2fa.statusCode).toBe(200);
+  });
 });

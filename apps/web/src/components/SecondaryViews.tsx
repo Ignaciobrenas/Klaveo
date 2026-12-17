@@ -25,13 +25,16 @@ import {
   type OrgPolicies,
   translate,
 } from "@klaveo/shared";
+import QRCode from "qrcode";
 import {
   Badge,
   Banner,
   Button,
   Input,
   LocaleToggle,
+  OtpInput,
   PasswordField,
+  SecretText,
   Select,
   Textarea,
   type ThemeMode,
@@ -441,6 +444,10 @@ export const SettingsView: React.FC<{
   theme: ThemeMode;
   locale: Locale;
   autoLockMinutes: number;
+  twoFactorEnabled: boolean;
+  onEnableTotp: () => Promise<{ secret: string; otpauthUri: string }>;
+  onVerifyTotp: (code: string) => Promise<{ enabled: boolean; recoveryCodes: string[] }>;
+  onDisableTotp: () => Promise<void>;
   onThemeChange: (t: ThemeMode) => void;
   onLocaleChange: (l: Locale) => void;
   onAutoLockChange: (m: number) => void;
@@ -450,13 +457,77 @@ export const SettingsView: React.FC<{
   theme,
   locale,
   autoLockMinutes,
+  twoFactorEnabled,
+  onEnableTotp,
+  onVerifyTotp,
+  onDisableTotp,
   onThemeChange,
   onLocaleChange,
   onAutoLockChange,
   onNotify,
 }) => {
-  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [totpEnabled, setTotpEnabled] = useState(twoFactorEnabled);
+  const [setupData, setSetupData] = useState<{
+    secret: string;
+    otpauthUri: string;
+    qrDataUrl: string;
+  } | null>(null);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [busy2fa, setBusy2fa] = useState(false);
   const t = (key: Parameters<typeof translate>[1]) => translate(locale, key);
+
+  const startTotpSetup = async () => {
+    setBusy2fa(true);
+    try {
+      const res = await onEnableTotp();
+      const qrDataUrl = await QRCode.toDataURL(res.otpauthUri, {
+        width: 220,
+        margin: 2,
+        color: { dark: "#0F1D17", light: "#FFFFFF" },
+      });
+      setSetupData({ secret: res.secret, otpauthUri: res.otpauthUri, qrDataUrl });
+      setVerifyCode("");
+      setRecoveryCodes(null);
+    } catch (err) {
+      onNotify((err as Error).message || "Error al iniciar la configuracion 2FA.");
+    } finally {
+      setBusy2fa(false);
+    }
+  };
+
+  const confirmTotpSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifyCode.length < 6) return;
+    setBusy2fa(true);
+    try {
+      const res = await onVerifyTotp(verifyCode);
+      setTotpEnabled(res.enabled);
+      setRecoveryCodes(res.recoveryCodes);
+      setSetupData(null);
+      setVerifyCode("");
+      onNotify(t("settings.2faEnabledToast"));
+    } catch (err) {
+      onNotify((err as Error).message || "El codigo TOTP no coincide.");
+    } finally {
+      setBusy2fa(false);
+    }
+  };
+
+  const disableTotp = async () => {
+    setBusy2fa(true);
+    try {
+      await onDisableTotp();
+      setTotpEnabled(false);
+      setSetupData(null);
+      setRecoveryCodes(null);
+      onNotify(t("settings.2faDisabledToast"));
+    } catch (err) {
+      onNotify((err as Error).message || "No se pudo desactivar 2FA.");
+    } finally {
+      setBusy2fa(false);
+    }
+  };
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
@@ -509,14 +580,83 @@ export const SettingsView: React.FC<{
           <Button
             size="compact"
             variant={totpEnabled ? "secondary" : "primary"}
+            loading={busy2fa}
             onClick={() => {
-              setTotpEnabled((v) => !v);
-              onNotify(totpEnabled ? t("settings.2faDisabledToast") : t("settings.2faEnabledToast"));
+              if (totpEnabled) {
+                void disableTotp();
+              } else {
+                void startTotpSetup();
+              }
             }}
           >
             {totpEnabled ? t("settings.disable2fa") : t("settings.enable2fa")}
           </Button>
         </div>
+
+        {setupData && (
+          <form
+            onSubmit={confirmTotpSetup}
+            className="flex flex-col gap-4 rounded-card border border-border bg-bg p-4"
+          >
+            <div className="text-[13px] font-medium text-text">
+              {locale === "en"
+                ? "Scan this QR code with Microsoft Authenticator or any TOTP app"
+                : locale === "ca"
+                  ? "Escaneja aquest codi QR amb Microsoft Authenticator o qualsevol app TOTP"
+                  : "Escanea este código QR con Microsoft Authenticator o cualquier app TOTP"}
+            </div>
+            <div className="flex flex-wrap items-center gap-5">
+              <img
+                src={setupData.qrDataUrl}
+                alt="QR 2FA TOTP"
+                className="h-44 w-44 rounded-card border border-border bg-white p-2"
+              />
+              <div className="flex flex-1 min-w-[220px] flex-col gap-3">
+                <SecretText
+                  label={locale === "en" ? "Manual Base32 key" : "Clave manual Base32"}
+                  value={setupData.secret}
+                />
+                <OtpInput
+                  label={
+                    locale === "en"
+                      ? "Enter the 6-digit code from Microsoft Authenticator"
+                      : "Introduce el código de 6 dígitos de Microsoft Authenticator"
+                  }
+                  value={verifyCode}
+                  onChange={setVerifyCode}
+                />
+                <div className="flex items-center gap-2">
+                  <Button type="submit" size="compact" loading={busy2fa} disabled={verifyCode.length < 6}>
+                    {locale === "en" ? "Verify and enable" : "Verificar y activar"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => setSetupData(null)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {recoveryCodes && (
+          <Banner
+            variant="warning"
+            title={locale === "en" ? "Save your recovery codes" : "Guarda tus códigos de recuperación"}
+          >
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[12px]">
+              {recoveryCodes.map((code) => (
+                <code key={code} className="rounded border border-border bg-surface px-2 py-1 text-center">
+                  {code}
+                </code>
+              ))}
+            </div>
+          </Banner>
+        )}
 
         <div className="border-t border-border pt-4">
           <div className="text-[13px] font-medium text-text">{t("settings.kdfTitle")}</div>
