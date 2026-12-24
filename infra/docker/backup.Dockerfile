@@ -1,5 +1,5 @@
 # Contenedor ligero para volcados diarios de PostgreSQL cifrados con age
-FROM postgres:16-alpine
+FROM postgres:19-alpine
 
 RUN apk add --no-cache age bash tzdata
 COPY infra/scripts/backup.sh /usr/local/bin/backup.sh
